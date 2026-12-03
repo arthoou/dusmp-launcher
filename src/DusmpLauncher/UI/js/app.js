@@ -5,7 +5,7 @@
   let selectedCountry = null, selectedLanguage = null, deviceUrl = '', uiScreen = 'loading';
   let editingSettings = false, selecting = false, authActive = false, externalLoading = false;
   let accounts = [], activeAccountId = null, drawerOpen = false, menuAccountId = null;
-  let editions = [], currentEdition = null, switchingEdition = false;
+  let editions = [], currentEdition = null, pendingEdition = null;
   let authPromise = null, authCancelPromise = null, authGeneration = 0;
   let progressFrame = null, latestProgress = null, validationSequence = 0;
   let settingsJvmPreset = null, settingsMinRamMb = 512, wantsSettings = false;
@@ -172,7 +172,7 @@
       : progressLabel(state.progress));
     play.title = live ? t('main.stopHint') : '';
     // Stop stays clickable while the game is up; everything else needs a ready install.
-    play.disabled = live ? false : (!state.readyToPlay || running || !!state.status?.blockPlay);
+    play.disabled = live ? false : (!state.readyToPlay || running || pendingEdition !== null || !!state.status?.blockPlay);
     text('main-ready-title', t(state.readyToPlay ? 'main.ready.title' : 'main.installing.title'));
     $('main-ready-description').hidden = !state.readyToPlay;
     if (state.readyToPlay && !running) { text('play-sub', t(external && state.externalLauncherId === 'official' ? 'main.external.handoff' : 'main.progress.ready')); $('play-bar-track').hidden = true; }
@@ -205,13 +205,20 @@
     const pill = $('edition-switch');
     if (!pill) return;
     pill.hidden = editions.length < 2;
+    const activeId = pendingEdition ?? currentEdition;
+    const activeIndex = editions.findIndex(edition => edition.id === activeId);
+    pill.style.setProperty('--edition-count', Math.max(1, editions.length));
+    pill.style.setProperty('--edition-index', Math.max(0, activeIndex));
+    pill.classList.toggle('has-current', activeIndex >= 0);
+    pill.setAttribute('aria-busy', String(pendingEdition !== null));
     pill.replaceChildren();
     for (const edition of editions) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = edition.name || edition.id;
-      button.classList.toggle('is-current', edition.id === currentEdition);
-      button.disabled = !edition.available || switchingEdition;
+      button.classList.toggle('is-current', edition.id === activeId);
+      button.setAttribute('aria-pressed', String(edition.id === activeId));
+      button.disabled = !edition.available || pendingEdition !== null;
       button.title = edition.available ? '' : t('onboarding.edition.unavailable');
       button.onclick = () => chooseEdition(edition.id);
       pill.append(button);
@@ -223,7 +230,7 @@
     card.type = 'button';
     card.className = 'edition-card';
     card.classList.toggle('is-current', edition.id === currentEdition);
-    card.disabled = !edition.available || switchingEdition;
+    card.disabled = !edition.available || pendingEdition !== null;
 
     const title = document.createElement('h2');
     title.textContent = edition.name || edition.id;
@@ -256,16 +263,26 @@
     // Switching installs the other pack, which is a long job: the whole choice
     // is disabled while it runs rather than letting a second click start a
     // second install over the first.
-    if (switchingEdition || id === currentEdition && uiScreen === 'main') return;
-    switchingEdition = true;
+    const fromHome = uiScreen === 'main';
+    if (pendingEdition !== null || id === currentEdition && fromHome) return;
+    pendingEdition = id;
     renderEditions();
+    if (fromHome) renderState(state);
     try {
+      // The backend can show the loading screen as soon as it receives the
+      // request. Give the home selector time to show the direction of the move.
+      if (fromHome && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches)
+        await new Promise(resolve => setTimeout(resolve, 160));
       const payload = await send('selectEdition', { id });
       editions = payload?.editions || editions;
       currentEdition = payload?.current ?? id;
       await refreshState();
     } catch (e) { showError(e); }
-    finally { switchingEdition = false; renderEditions(); }
+    finally {
+      pendingEdition = null;
+      renderEditions();
+      if (uiScreen === 'main') renderState(state);
+    }
   }
 
   // ---------- account drawer ----------

@@ -889,9 +889,15 @@
 
 /* The home screen's version: the same choice, as a two-button segment. */
 .edition-switch {
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px;
+  --edition-gap: 4px;
+  --edition-padding: 4px;
+  --edition-direction: 1;
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--edition-gap);
+  padding: var(--edition-padding);
   margin-bottom: 12px;
   border-radius: 999px;
   background: #0b0d12a8;
@@ -909,7 +915,24 @@
   align-self: start;
 }
 
+[dir="rtl"] .edition-switch { --edition-direction: -1; }
+.edition-switch::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--edition-padding);
+  inset-inline-start: var(--edition-padding);
+  width: calc((100% - 2 * var(--edition-padding) - (var(--edition-count) - 1) * var(--edition-gap)) / var(--edition-count));
+  border-radius: 999px;
+  background: var(--gold);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(calc(var(--edition-index) * var(--edition-direction) * (100% + var(--edition-gap))));
+  transition: transform 150ms ease-out, opacity 120ms ease-out;
+}
+.edition-switch.has-current::before { opacity: 1; }
+
 .edition-switch button {
+  position: relative;
   padding: 7px 15px;
   border: 0;
   border-radius: 999px;
@@ -919,11 +942,18 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 150ms ease-out;
 }
 
 .edition-switch button:hover:not(:disabled):not(.is-current) { background: #ffffff14; color: #fff; }
-.edition-switch button.is-current { background: var(--gold); color: #1d1607; }
+.edition-switch button.is-current { color: #1d1607; }
 .edition-switch button:disabled { opacity: .4; cursor: default; }
+.edition-switch button:disabled.is-current { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .edition-switch::before, .edition-switch button { transition: none; }
+}
 
 /* ---------- updates section (settings) ---------- */
 
