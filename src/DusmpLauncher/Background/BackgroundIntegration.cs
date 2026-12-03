@@ -11,6 +11,7 @@ public sealed class BackgroundIntegration
     private readonly string _updateRoot;
     private readonly string _executable;
     private readonly AutostartManager _autostart = new();
+    private volatile bool _enabled;
 
     public BackgroundIntegration(LauncherPaths paths, string updateRoot, string executable)
     {
@@ -19,26 +20,34 @@ public sealed class BackgroundIntegration
         _executable = executable;
     }
 
-    public bool TrayShown => LocalChannel.Send(LocalChannel.AgentName(_paths), "tray", 150) == "1";
-
-    public bool AgentRunning => LocalChannel.Send(LocalChannel.AgentName(_paths), "ping", 150) is not null;
+    public bool AgentRunning => _enabled && LocalChannel.Send(LocalChannel.AgentName(_paths), "ping", 150) is not null;
 
     public void Apply(LauncherConfig config)
     {
+        _enabled = config.KeepInBackground;
         try
         {
             // An AppImage's own path is a temporary mount that changes every run.
             var target = Environment.GetEnvironmentVariable("APPIMAGE") is { Length: > 0 } image ? image : _executable;
             var icon = Path.Combine(Path.GetDirectoryName(_executable)!, "icon.png");
-            _autostart.Apply(config.StartWithSystem, target, File.Exists(icon) ? icon : null);
+            _autostart.Apply(_enabled && config.StartWithSystem, target, File.Exists(icon) ? icon : null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"autostart not updated: {ex.Message}");
         }
 
-        // Always while the window is open: the agent is what counts play time.
-        EnsureAgent();
+        if (!_enabled)
+        {
+            if (File.Exists(BackgroundAgent.AgentLockPath(_updateRoot)) && IsAgentActive())
+                LocalChannel.Send(LocalChannel.AgentName(_paths), "quit");
+            return;
+        }
+        if (!IsAgentActive())
+        {
+            StartAgent();
+            return;
+        }
         ReconcileTray(config);
         LocalChannel.Send(LocalChannel.AgentName(_paths), "presence", 150);
     }
@@ -59,25 +68,28 @@ public sealed class BackgroundIntegration
                 var waited = Stopwatch.StartNew();
                 while (waited.Elapsed < TimeSpan.FromSeconds(12))
                 {
-                    using (var free = UpdateProcessLockProbe()) if (free is not null) break;
+                    if (!IsAgentActive())
+                    {
+                        StartAgent();
+                        return;
+                    }
                     Thread.Sleep(200);
                 }
-                EnsureAgent();
             }
             catch (Exception ex) { Console.Error.WriteLine($"agent not restarted: {ex.Message}"); }
         });
     }
 
     /// <summary>Tells the agent whether the window is the one in front, which is when the profile says "idling".</summary>
-    public void WindowFocusChanged(bool focused) =>
-        _ = Task.Run(() => LocalChannel.Send(LocalChannel.AgentName(_paths), focused ? "focus 1" : "focus 0", 300));
-
-    public void WindowClosed(LauncherConfig config)
+    public void WindowFocusChanged(bool focused)
     {
-        LocalChannel.Send(LocalChannel.AgentName(_paths), "focus 0", 300);
-        // A game left running keeps the agent alive, so its hours still count.
-        if (!config.KeepInBackground && !config.DiscordPresence && !Core.MinecraftProcesses.IsRunning())
-            LocalChannel.Send(LocalChannel.AgentName(_paths), "quit");
+        if (_enabled)
+            _ = Task.Run(() => LocalChannel.Send(LocalChannel.AgentName(_paths), focused ? "focus 1" : "focus 0", 300));
+    }
+
+    public void WindowClosed()
+    {
+        if (_enabled) LocalChannel.Send(LocalChannel.AgentName(_paths), "focus 0", 300);
     }
 
     /// <summary>Windows cannot swap an executable that a second process is still running.</summary>
@@ -96,9 +108,15 @@ public sealed class BackgroundIntegration
     private Updates.UpdateProcessLock? UpdateProcessLockProbe() =>
         Updates.UpdateProcessLock.TryAcquire(BackgroundAgent.AgentLockPath(_updateRoot));
 
-    private void EnsureAgent()
+    private bool IsAgentActive()
     {
-        if (AgentRunning) return;
+        using var free = UpdateProcessLockProbe();
+        return free is null;
+    }
+
+    private void StartAgent()
+    {
+        if (!_enabled) return;
         try
         {
             var start = new ProcessStartInfo(_executable) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(_executable)! };

@@ -67,10 +67,11 @@ public sealed class LauncherConfig
     [JsonPropertyName("presetHeapRevision")] public int PresetHeapRevision { get; set; }
 
     /// <summary>Start the background agent when the user signs in.</summary>
-    [JsonPropertyName("startWithSystem")] public bool StartWithSystem { get; set; } = true;
+    [JsonPropertyName("startWithSystem")] public bool StartWithSystem { get; set; }
 
     /// <summary>Leave the agent and its tray icon running after the window closes.</summary>
-    [JsonPropertyName("keepInBackground")] public bool KeepInBackground { get; set; } = true;
+    // Older versions saved keepInBackground=true by default. Only the new setting records consent.
+    [JsonPropertyName("backgroundUpdatesEnabled")] public bool KeepInBackground { get; set; }
 
     /// <summary>
     /// When the background agent shows its tray icon: "auto" only for players using an

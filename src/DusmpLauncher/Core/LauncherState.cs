@@ -23,6 +23,8 @@ public sealed record LauncherState
     public string Screen { get; init; } = Bridge.BridgeProtocol.Screens.Loading;
 
     public bool FirstLaunch { get; init; } = true;
+    public bool BackgroundUpdatesSupported { get; init; }
+    public bool BackgroundUpdatesEnabled { get; init; }
 
     public string? JvmPreset { get; init; }
 

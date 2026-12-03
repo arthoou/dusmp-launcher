@@ -10,6 +10,7 @@
   let progressFrame = null, latestProgress = null, validationSequence = 0;
   let settingsJvmPreset = null, settingsMinRamMb = 512, wantsSettings = false;
   let syncBusy = false;
+  let settingsTab = 'general', updatePoll = null, updateRefreshInFlight = false, savingBackgroundOptions = false;
   let installedMods = [], installedModSwitches = [], installedModsLoading = false, installedModsMutating = false;
   let installedModsReturn = 'main', installedModsError = '', installedModsRequest = 0;
   const $ = id => document.getElementById(id);
@@ -71,6 +72,7 @@
       text('mods-continue', t(!state.firstLaunch || editingSettings ? 'common.done' : 'onboarding.optionalMods.action'));
     }
     document.querySelectorAll('.screen').forEach(e => e.classList.toggle('is-active', e.dataset.screen === name));
+    syncUpdatePolling();
     if (name === 'main') refreshPlayTime();
     // Arriving at the account step always offers the choice again. Leaving it
     // with the offline name form open meant coming back showed that form on its
@@ -88,7 +90,10 @@
     }
     if (name === 'onboarding-language') renderLanguages($('language-search').value);
     if (name === 'onboarding-country') renderCountries($('country-search').value);
-    if (name === 'onboarding-device') renderDevicePreset();
+    if (name === 'onboarding-device') {
+      $('setup-background').checked = state.backgroundUpdatesEnabled === true;
+      renderDevicePreset();
+    }
     if (name === 'installed-mods') loadInstalledMods();
   }
   function event(name, payload) {
@@ -490,6 +495,7 @@
   function renderDevicePreset() {
     const preset = editingSettings ? settingsJvmPreset : state.jvmPreset;
     $('device-back').hidden = !editingSettings && !state.firstLaunch;
+    $('setup-background-options').hidden = editingSettings || !state.firstLaunch || !state.backgroundUpdatesSupported;
     for (const id of ['low-end', 'smooth']) {
       const button = $('device-' + id);
       button.classList.toggle('is-selected', preset === id);
@@ -500,9 +506,13 @@
   }
   async function selectDevicePreset(preset) {
     return choose(async () => {
-      const controls = ['device-low-end', 'device-smooth', 'device-back'].map($);
+      const controls = ['device-low-end', 'device-smooth', 'device-back', 'setup-background'].map($);
       controls.forEach(button => button.disabled = true);
       try {
+        const enabled = $('setup-background').checked;
+        if (!$('setup-background-options').hidden && enabled !== !!state.backgroundUpdatesEnabled) {
+          await send('setBackgroundOptions', { startWithSystem: enabled, keepInBackground: enabled });
+        }
         fillSettings(await send('selectJvmPreset', { preset }));
         await refreshState();
         screen(editingSettings ? 'settings' : state.screen);
@@ -921,9 +931,7 @@
     }
     await send('startGame');
   });
-  async function openSettings() { fillSettings(await send('getSettings')); selectSettingsTab('general'); editingSettings = true; renderState(state); screen('settings'); refreshUpdates();
-    updatePoll ??= setInterval(() => { if (document.querySelector('.screen.is-active')?.dataset.screen === 'settings') refreshUpdates(); }, 1500); }
-  let updatePoll = null;
+  async function openSettings() { fillSettings(await send('getSettings')); selectSettingsTab('general'); editingSettings = true; renderState(state); screen('settings'); }
   bind('btn-settings', openSettings);
 
   let updateBusy = false;
@@ -944,12 +952,14 @@
       li.append(title, versions, pill);
       return li;
     };
-    const list = [row('DUSMP Launcher', { ...status.launcher, installedVersion: overview.launcherVersion })];
-    for (const item of status.externals || []) list.push(row(item.name, item));
-    if (!(status.externals || []).length) {
-      const li = document.createElement('li'); li.className = 'update-row update-none'; li.textContent = t('updates.noExternal'); list.push(li);
-    }
-    $('update-list').replaceChildren(...list);
+    onceChanged('update-list', [overview.launcherVersion, status.launcher, status.externals], () => {
+      const list = [row('DUSMP Launcher', { ...status.launcher, installedVersion: overview.launcherVersion })];
+      for (const item of status.externals || []) list.push(row(item.name, item));
+      if (!(status.externals || []).length) {
+        const li = document.createElement('li'); li.className = 'update-row update-none'; li.textContent = t('updates.noExternal'); list.push(li);
+      }
+      $('update-list').replaceChildren(...list);
+    });
     const working = ['checking', 'updating', 'restarting'].includes(status.phase);
     $('update-progress').hidden = !working;
     $('update-progress').classList.toggle('is-indeterminate', working && status.percent == null);
@@ -964,17 +974,48 @@
     $('set-keep-background').checked = !!overview.keepInBackground;
     $('set-tray-mode').value = overview.trayIcon || 'auto';
     $('set-discord').checked = overview.discordPresence !== false;
+    for (const id of ['set-start-with-system', 'set-tray-mode', 'set-discord']) $(id).disabled = !overview.keepInBackground;
     $('update-no-tray').hidden = !overview.agentRunning || status.trayAvailable !== false;
   }
-  async function refreshUpdates() { try { renderUpdates(await send('getUpdateOverview')); } catch (e) { /* the next tick tries again */ } }
+  function showingUpdateSettings() { return uiScreen === 'settings' && settingsTab === 'system' && !document.hidden; }
+  function syncUpdatePolling() {
+    clearTimeout(updatePoll);
+    updatePoll = null;
+    if (showingUpdateSettings()) void refreshUpdates();
+  }
+  async function refreshUpdates() {
+    if (!showingUpdateSettings() || updateRefreshInFlight) return;
+    clearTimeout(updatePoll);
+    updatePoll = null;
+    updateRefreshInFlight = true;
+    try {
+      const overview = await send('getUpdateOverview');
+      if (showingUpdateSettings() && !savingBackgroundOptions) renderUpdates(overview);
+    } catch (e) { /* the next tick tries again */ }
+    finally {
+      updateRefreshInFlight = false;
+      if (showingUpdateSettings()) updatePoll = setTimeout(refreshUpdates, 3000);
+    }
+  }
+  document.addEventListener('visibilitychange', syncUpdatePolling);
   bind('btn-check-updates', async () => {
     updateBusy = true; $('btn-check-updates').disabled = true;
     try { renderUpdates(await send('checkUpdatesNow')); } catch (e) { showError(e); } finally { updateBusy = false; refreshUpdates(); }
   });
   bind('btn-install-launcher', async () => { try { await send('installLauncherUpdate'); } catch (e) { showError(e); } });
   const saveBackgroundOptions = async () => {
-    try { renderUpdates(await send('setBackgroundOptions', { startWithSystem: $('set-start-with-system').checked, keepInBackground: $('set-keep-background').checked, trayIcon: $('set-tray-mode').value, discordPresence: $('set-discord').checked })); }
+    if (savingBackgroundOptions) return;
+    savingBackgroundOptions = true;
+    const controls = ['set-keep-background', 'set-start-with-system', 'set-tray-mode', 'set-discord'].map($);
+    const options = { startWithSystem: $('set-start-with-system').checked, keepInBackground: $('set-keep-background').checked, trayIcon: $('set-tray-mode').value, discordPresence: $('set-discord').checked };
+    controls.forEach(control => control.disabled = true);
+    try { renderUpdates(await send('setBackgroundOptions', options)); }
     catch (e) { showError(e); }
+    finally {
+      savingBackgroundOptions = false;
+      $('set-keep-background').disabled = false;
+      for (const control of controls.slice(1)) control.disabled = !$('set-keep-background').checked;
+    }
   };
   bind('set-start-with-system', saveBackgroundOptions);
   bind('set-keep-background', saveBackgroundOptions);
@@ -983,6 +1024,7 @@
   // Settings tabs: one panel at a time, arrow keys move between them.
   const settingsTabs = [...document.querySelectorAll('.settings-tab')];
   function selectSettingsTab(name, focus) {
+    settingsTab = name;
     for (const tab of settingsTabs) {
       const on = tab.dataset.tab === name;
       tab.setAttribute('aria-selected', String(on)); tab.tabIndex = on ? 0 : -1;
@@ -991,6 +1033,7 @@
     document.querySelectorAll('.settings-panel').forEach(p => { p.hidden = p.dataset.tab !== name; });
     const scroller = document.querySelector('.settings-scroll');
     if (scroller) scroller.scrollTop = 0;
+    syncUpdatePolling();
   }
   settingsTabs.forEach((tab, i) => {
     tab.addEventListener('click', () => selectSettingsTab(tab.dataset.tab));

@@ -96,19 +96,17 @@ if [[ "$desktop_path" == "$HOME" || "$desktop_path" == / ]]; then
   desktop_path=''
 fi
 
-for item in "$install_dir" "$bin_dir" "$menu_dir" "$runtime_lock" "$bundle_dir/DusmpLauncher" "$bundle_dir/DusmpUpdater"; do check_path "$item"; done
+for item in "$install_dir" "$bin_dir" "$menu_dir" "$runtime_lock" "$bundle_dir/DusmpLauncher"; do check_path "$item"; done
 if [[ -n "$desktop_path" ]]; then check_path "$desktop_path"; check_path "$desktop_path/DUSMP Launcher.desktop"; fi
 if [[ "$menu_root" == *$'\n'* || "$menu_root" == *$'\r'* ]]; then echo 'Menu path contains unsupported line breaks.' >&2; exit 1; fi
-for executable in DusmpLauncher DusmpUpdater; do
-  if [[ ! -f "$bundle_dir/$executable" || ! -x "$bundle_dir/$executable" ]]; then echo "Missing executable $executable in this bundle." >&2; exit 1; fi
-done
+if [[ ! -f "$bundle_dir/DusmpLauncher" || ! -x "$bundle_dir/DusmpLauncher" ]]; then echo 'Missing executable DusmpLauncher in this bundle.' >&2; exit 1; fi
 if [[ -e "$bin_dir/DusmpLauncher" && ! -L "$bin_dir/DusmpLauncher" ]]; then echo 'An unmanaged ~/.local/bin/DusmpLauncher already exists. Move it before installing.' >&2; exit 1; fi
 if [[ -L "$bin_dir/DusmpLauncher" && "$(readlink -- "$bin_dir/DusmpLauncher")" != "$install_dir/DusmpLauncher" ]]; then echo 'An unrelated DusmpLauncher shortcut already exists.' >&2; exit 1; fi
 if [[ -e "$install_dir" && ! -d "$install_dir" ]]; then echo 'The application install path is not a directory.' >&2; exit 1; fi
 
 # .NET FileShare.None on Linux uses the same flock lock. Keep this descriptor
 # open throughout installation so a running launcher or its updater excludes us.
-# The background agent runs from the install folder and comes back at the end.
+# The background agent runs from the install folder.
 # It can hold the lock below during an update, so it has to go first.
 if command -v pkill >/dev/null 2>&1; then
   pkill -f -- "^$install_dir/DusmpLauncher --background" 2>/dev/null || true
@@ -135,7 +133,6 @@ trap 'exit 143' TERM
 
 stage_dir="$(mktemp -d "$install_parent/.dusmp-launcher-stage.XXXXXXXX")"
 install -m 0755 -- "$bundle_dir/DusmpLauncher" "$stage_dir/DusmpLauncher"
-install -m 0755 -- "$bundle_dir/DusmpUpdater" "$stage_dir/DusmpUpdater"
 install -m 0644 -- "$bundle_dir/README.txt" "$stage_dir/README.txt"
 if [[ -f "$bundle_dir/icon.png" ]]; then
   check_path "$bundle_dir/icon.png"
@@ -188,27 +185,10 @@ if [[ -n "$desktop_path" ]]; then
     echo 'Could not access the desktop folder; open DUSMP Launcher from the application menu.' >&2
   fi
 fi
-# Start with the session unless the player already turned that off.
-if ! grep -Eq '"startWithSystem"[[:space:]]*:[[:space:]]*false' "$data_dir/config.json" 2>/dev/null; then
-  autostart_dir="$config_root/autostart"
-  check_path "$autostart_dir"
-  if mkdir -p -- "$autostart_dir" && cat > "$autostart_dir/.dusmp-launcher.$$" <<AUTOSTART && mv -f -- "$autostart_dir/.dusmp-launcher.$$" "$autostart_dir/dusmp-launcher.desktop"; then
-[Desktop Entry]
-Type=Application
-Name=DUSMP Launcher
-Exec="$desktop_exec" --background
-Icon=$desktop_icon
-Terminal=false
-X-GNOME-Autostart-enabled=true
-X-KDE-autostart-after=panel
-AUTOSTART
-    echo 'DUSMP will start in the background when you sign in. You can turn this off in Settings.'
-  else
-    echo 'Could not enable start with the system; the launcher will try again when opened.' >&2
-  fi
-fi
-if ! grep -Eq '"keepInBackground"[[:space:]]*:[[:space:]]*false' "$data_dir/config.json" 2>/dev/null; then
-  nohup "$install_dir/DusmpLauncher" --background >/dev/null 2>&1 &
+# Retire the separate service installed by older DUSMP setup scripts.
+legacy_unit="$HOME/.config/systemd/user/dusmp-updater.service"
+if grep -Fxq 'ExecStart=%h/.local/bin/DusmpUpdater' "$legacy_unit" 2>/dev/null && command -v systemctl >/dev/null 2>&1; then
+  systemctl --user disable --now dusmp-updater.service || echo 'Could not disable the old DUSMP Updater service.' >&2
 fi
 echo "DUSMP Launcher $version installed. Open it from the desktop or application menu."
 echo "Player accounts, settings and Minecraft data remain in $data_dir."

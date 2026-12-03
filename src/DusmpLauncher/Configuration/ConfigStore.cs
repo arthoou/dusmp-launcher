@@ -215,6 +215,7 @@ public sealed partial class ConfigStore : IConfigStore
         config.OptionalMods ??= new Dictionary<string, bool>();
         config.SeenOptionalMods ??= new List<string>();
         config.EditionLaunchers ??= new Dictionary<string, EditionLauncherChoice>();
+        if (!config.KeepInBackground) config.StartWithSystem = false;
 
         // An install from when the launcher was one setting for every edition:
         // that setting describes the edition it was last used with.

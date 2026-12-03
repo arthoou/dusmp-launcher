@@ -46,7 +46,7 @@ Janela (DusmpLauncher)              Agente (DusmpLauncher --background)
     troca do executável e rollback
 ```
 
-O agente é o mesmo executável da janela, então recebe as atualizações assinadas junto com ela. Fechar a janela encerra só a janela e o agente continua. "Sair" na bandeja encerra os dois.
+O agente é o mesmo executável da janela, então recebe as atualizações assinadas junto com ela. Quando ativado, o agente continua após fechar a janela. "Sair" na bandeja encerra os dois.
 
 ## Ciclo de uma atualização
 
@@ -71,12 +71,12 @@ Implementadas em `ExternalLauncherManager.SyncManagedFilesAsync`:
 
 | Cenário | O que acontece |
 |---|---|
-| Computador ligou | O agente inicia na bandeja e verifica depois de 20 s |
+| Computador ligou | O agente inicia e verifica depois de 20 s se as atualizações em segundo plano e a opção Iniciar com o sistema estiverem ativadas |
 | Jogador nunca usa o launcher externo | O launcher principal se atualiza sozinho, sem depender de perfil externo |
 | Agente já atualizou e a janela abre | A janela confere tudo; só corrige se houver divergência |
 | Versão nova com a janela aberta | A janela verifica a cada 30 min e aplica no modpack e nos perfis |
 | Launcher novo com a janela aberta | Só aparece como disponível. Instala pelo botão, ou o agente instala quando a janela fechar |
-| Launcher externo aberto direto | O mod de aviso compara a versão e avisa. O agente atualiza na próxima verificação, depois que o jogo e o launcher fecharem |
+| Launcher externo aberto direto | O mod compara a versão e avisa. Se ativado, o agente atualiza na próxima verificação após o jogo e o launcher fecharem. O jogador também pode abrir o DUSMP para atualizar. |
 
 ## Proteção contra conflito
 
@@ -110,9 +110,9 @@ A checagem de Minecraft usa os argumentos do processo (`Core/MinecraftProcesses.
 | Log do agente | `<dados>/logs/agent.log` (gira em 2 MB) |
 | Início automático no Linux | `~/.config/autostart/dusmp-launcher.desktop` |
 | Início automático no Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, valor `DUSMP Launcher` |
-| Opções | `startWithSystem` e `keepInBackground` em `config.json`, ligadas por padrão |
+| Opções | `backgroundUpdatesEnabled` e `startWithSystem` em `config.json`. Ative as atualizações em segundo plano durante a configuração inicial ou em Configurações → Sistema. |
 
-No Linux, o ícone depende de `libayatana-appindicator3` ou `libappindicator3`. No GNOME também é preciso a extensão AppIndicator. Sem bandeja, o agente segue rodando e o controle fica em Configurações > Atualizações.
+No Linux, o ícone depende de `libayatana-appindicator3` ou `libappindicator3`. No GNOME também é preciso a extensão AppIndicator. Quando ativado, o agente segue rodando sem bandeja e pode ser controlado em Configurações → Sistema.
 
 ## O que foi feito
 

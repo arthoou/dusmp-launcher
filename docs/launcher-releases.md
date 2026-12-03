@@ -186,7 +186,7 @@ continuam disponíveis para gerar o instalador IExpress em Windows. PowerShell,
 IExpress e testes de execução nativa Windows não estão disponíveis neste host
 Linux; Wine não substitui esses testes.
 
-**Linux:** o pacote tar.gz contém `DusmpLauncher`, `DusmpUpdater`, `install.sh`
+**Linux:** o pacote tar.gz contém `DusmpLauncher`, `install.sh`
 e instruções. Extraia e execute `bash install.sh`. O instalador não exige sudo,
 instala em `~/.local/lib/DUSMPLauncher`, cria atalhos no menu e na área de
 trabalho configurada no sistema e mantém a instalação anterior em

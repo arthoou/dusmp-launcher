@@ -54,23 +54,24 @@ public sealed class BackgroundAgent
     {
         using var single = UpdateProcessLock.TryAcquire(AgentLockPath(updateRoot));
         if (single is null) return 0;
-        AgentLog.Start(Path.Combine(paths.Logs, "agent.log"));
-        Console.WriteLine($"agent {LauncherCore.LauncherVersion} starting, pid {Environment.ProcessId}");
 
-        // The icon is only for people whose game runs in another launcher; the DUSMP launcher
-        // has its own window. A failed read of the settings counts as "the default" and still obeys it.
         var startup = new ConfigStore(paths);
         try { startup.LoadAsync(CancellationToken.None).GetAwaiter().GetResult(); }
-        catch (Exception ex) { Console.Error.WriteLine($"settings not read for the tray: {ex.Message}"); }
-        var showTray = TrayPolicy.ShouldShow(startup.Current);
+        catch (Exception ex) { Console.Error.WriteLine($"settings not read for the background agent: {ex.Message}"); }
+        var enabled = startup.Current.KeepInBackground;
+        if (!enabled && confirmPlan is null && macConfirm is null) return 0;
+
+        AgentLog.Start(Path.Combine(paths.Logs, "agent.log"));
+        Console.WriteLine($"agent {LauncherCore.LauncherVersion} starting, pid {Environment.ProcessId}");
+        var showTray = enabled && TrayPolicy.ShouldShow(startup.Current);
         Console.WriteLine($"tray icon: {(showTray ? "shown" : "hidden")} ({startup.Current.TrayIcon}, {startup.Current.PlayMode})");
         using var tray = showTray ? TrayIconFactory.Create(ExtractTrayIcons(paths)) : new NoTrayIcon();
         var agent = new BackgroundAgent(paths, updateRoot, executable, tray, showTray);
         using var channel = LocalChannel.Serve(LocalChannel.AgentName(paths), agent.HandleCommand);
         using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => { context.Cancel = true; agent.Shutdown(); });
         var worker = Task.Run(() => agent.WorkAsync(confirmPlan, confirmNonce, macConfirm));
-        var presence = Task.Run(() => agent.PresenceLoopAsync());
-        var playTime = Task.Run(() => agent.PlayTimeLoopAsync());
+        var presence = enabled ? Task.Run(() => agent.PresenceLoopAsync()) : Task.CompletedTask;
+        var playTime = enabled ? Task.Run(() => agent.PlayTimeLoopAsync()) : Task.CompletedTask;
         tray.Run();
         agent._stop.Cancel();
         try { presence.Wait(TimeSpan.FromSeconds(5)); } catch (AggregateException) { }
@@ -144,6 +145,9 @@ public sealed class BackgroundAgent
                 return;
             }
         }
+
+        // An update helper may restart us just to confirm the installed executable.
+        if (!config.Current.KeepInBackground) { Shutdown(); return; }
 
         // A session that has just opened is busy, and the network may still be coming up.
         await Sleep(StartupDelay()).ConfigureAwait(false);
@@ -320,7 +324,6 @@ public sealed class BackgroundAgent
             new TrayItem("launcher", LauncherLine(), null, SeparatorBefore: true),
             new TrayItem("external", ExternalLine()),
             new TrayItem("check", T("tray.check"), RequestCheck, SeparatorBefore: true),
-            new TrayItem("updateExternal", T("tray.updateExternal"), RequestCheck),
             new TrayItem("settings", T("tray.settings"), () => Open("--open-settings"), SeparatorBefore: true),
             new TrayItem("quit", T("tray.quit"), Quit, SeparatorBefore: true),
         });

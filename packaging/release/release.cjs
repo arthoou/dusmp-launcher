@@ -149,12 +149,10 @@ function checkSpace(directory, requiredBytes) {
 function publishProjects(buildRoot, version) {
   const dotnet = process.env.DOTNET || path.join(os.homedir(), '.dotnet/dotnet');
   for (const [osName, rid] of [['linux', 'linux-x64'], ['win', 'win-x64']]) {
-    for (const [component, project] of [['launcher', 'DusmpLauncher'], ['updater', 'DusmpUpdater']]) {
-      run(dotnet, ['publish', path.join(ROOT, 'src', project), '-c', 'Release', '--self-contained', 'true', '-r', rid,
-        '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:DebugType=None', '-p:DebugSymbols=false',
-        `-p:Version=${version}`, `-p:AssemblyVersion=${version}.0`, `-p:FileVersion=${version}.0`,
-        '-o', path.join(buildRoot, osName, component)]);
-    }
+    run(dotnet, ['publish', path.join(ROOT, 'src', 'DusmpLauncher'), '-c', 'Release', '--self-contained', 'true', '-r', rid,
+      '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:DebugType=None', '-p:DebugSymbols=false',
+      `-p:Version=${version}`, `-p:AssemblyVersion=${version}.0`, `-p:FileVersion=${version}.0`,
+      '-o', path.join(buildRoot, osName, 'launcher')]);
   }
 }
 
@@ -168,7 +166,7 @@ function bundleReadme(version) {
     'No sudo is needed. Do not move it into /usr/bin or a package-manager-owned directory.\n' +
     'The launcher verifies signed updates automatically before opening the main interface.\n' +
     'Accounts/settings/Minecraft data: ~/.local/share/DusmpLauncher (kept during updates).\n' +
-    'DusmpUpdater is the separate optional background modpack updater. The installer does not enable a system service.\n' +
+    'You can enable background updates in setup or later in Settings.\n' +
     'The launcher update mechanism does not update package-manager-owned installations.\n' +
     'This is a tar.gz bundle, not an AppImage. WebKitGTK and GTK must be installed.\n';
 }
@@ -179,8 +177,6 @@ async function createVersion(stage, sources, opts, signingKey) {
   const windowsSource = path.join(sources, 'win/launcher/DusmpLauncher.exe');
   validateLinux(linuxSource, version);
   validateWindows(windowsSource, version);
-  validateLinux(path.join(sources, 'linux/updater/DusmpUpdater'), version);
-  validateWindows(path.join(sources, 'win/updater/DusmpUpdater.exe'), version);
   const artifacts = [];
   for (const platform of ['linux', 'windows']) {
     const platformDirectory = path.join(stage, `${platform}-x64`);
@@ -195,10 +191,9 @@ async function createVersion(stage, sources, opts, signingKey) {
       const bundle = path.join(stage, '.linux-bundle');
       const nested = path.join(bundle, 'DUSMP-Launcher');
       fs.mkdirSync(nested, {recursive: true});
-      for (const executable of ['DusmpLauncher', 'DusmpUpdater']) {
-        fs.copyFileSync(path.join(sources, `linux/${executable === 'DusmpLauncher' ? 'launcher' : 'updater'}/${executable}`), path.join(nested, executable));
-        fs.chmodSync(path.join(nested, executable), 0o755);
-      }
+      const bundledLauncher = path.join(nested, 'DusmpLauncher');
+      fs.copyFileSync(linuxSource, bundledLauncher);
+      fs.chmodSync(bundledLauncher, 0o755);
       fs.copyFileSync(path.join(ROOT, 'packaging/linux/install-launcher.sh'), path.join(nested, 'install.sh'));
       fs.chmodSync(path.join(nested, 'install.sh'), 0o755);
       const icon = path.join(ROOT, 'src/DusmpLauncher/UI/assets/icon.png');
@@ -210,7 +205,7 @@ async function createVersion(stage, sources, opts, signingKey) {
       // The bundle is generated only from the controlled staging directory.
       const listing = spawnSync('tar', ['-tzf', downloadPath], {encoding: 'utf8', maxBuffer: 64 * 1024});
       requireThat(listing.status === 0 && listing.stdout.split('\n').filter(Boolean).every(p =>
-        /^DUSMP-Launcher\/(?:DusmpLauncher|DusmpUpdater|install\.sh|README\.txt|icon\.png)?$/.test(p)), 'Linux archive contains unexpected paths.');
+        /^DUSMP-Launcher\/(?:DusmpLauncher|install\.sh|README\.txt|icon\.png)?$/.test(p)), 'Linux archive contains unexpected paths.');
       artifact.download = {url: base + downloadName, fileName: downloadName, ...await describeFile(downloadPath), format: 'tar.gz',
         compatibility: 'Linux x86-64, glibc 2.38+, GTK 3 e WebKitGTK 4.1. Instalação por usuário.'};
       fs.rmSync(bundle, {recursive: true});

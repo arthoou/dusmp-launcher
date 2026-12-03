@@ -39,16 +39,6 @@ public static class Program
             var paths = LauncherPaths.Resolve();
             paths.EnsureCreated();
 
-            if (args.Contains("--updater", StringComparer.OrdinalIgnoreCase)
-                || args.Contains("--updater-once", StringComparer.OrdinalIgnoreCase))
-            {
-                using var stop = new CancellationTokenSource();
-                Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
-                var updater = new BackgroundUpdater(paths, stop.Token);
-                updater.RunAsync(args.Contains("--updater-once", StringComparer.OrdinalIgnoreCase)).GetAwaiter().GetResult();
-                return 0;
-            }
-
             var updateRoot = Path.Combine(paths.Root, "updates");
             Directory.CreateDirectory(updateRoot);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(updateRoot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -210,7 +200,7 @@ public static class Program
                 });
             });
             lifetime.Cancel();
-            background?.WindowClosed(config.Current);
+            background?.WindowClosed();
 
             return 0;
         }

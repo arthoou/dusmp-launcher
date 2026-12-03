@@ -169,28 +169,37 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   assert.equal(table['onboarding.device.low-end.name'], 'PC de entrada');
   assert.equal(table['onboarding.device.smooth.name'], 'Padrão');
 
-  let deviceHostScreen = 'onboarding-device', deviceSettings = null;
+  let deviceHostScreen = 'onboarding-device', deviceSettings = null, backgroundUpdatesEnabled = false;
   respond = (command, payload) => {
     if (command === 'goToScreen') deviceHostScreen = payload.screen;
+    if (command === 'setBackgroundOptions') backgroundUpdatesEnabled = payload.keepInBackground;
     if (command === 'selectJvmPreset') {
       deviceSettings = { jvmPreset: payload.preset, minRamMb: payload.preset === 'smooth' ? 2048 : 1024,
         maxRamMb: 8192, automaticRam: true, extraJvmArgs: '' };
       deviceHostScreen = 'onboarding-play-mode';
       return deviceSettings;
     }
-    if (command === 'getState') return { screen: deviceHostScreen, firstLaunch: true, jvmPreset: deviceSettings?.jvmPreset, gameState: 'idle' };
+    if (command === 'getState') return { screen: deviceHostScreen, firstLaunch: true, jvmPreset: deviceSettings?.jvmPreset, gameState: 'idle', backgroundUpdatesSupported: true, backgroundUpdatesEnabled };
     return {};
   };
   for (const preset of ['low-end', 'smooth']) {
-    emit('screen', { screen: 'onboarding-device', firstLaunch: true, gameState: 'idle' });
+    sent.length = 0;
+    emit('screen', { screen: 'onboarding-device', firstLaunch: true, gameState: 'idle', backgroundUpdatesSupported: true });
     assert.equal(activeScreen(), 'onboarding-device', 'A device choice must be offered during first-run setup');
+    assert.equal(elements.get('setup-background-options').hidden, false, 'Setup must offer background updates');
+    assert.equal(elements.get('setup-background').checked, false, 'Background updates start unchecked');
+    if (preset === 'smooth') elements.get('setup-background').checked = true;
     elements.get('device-' + preset).fire('click');
     await settle();
+    assert.deepEqual(sent.find(x => x.command === 'setBackgroundOptions')?.payload,
+      preset === 'smooth' ? { startWithSystem: true, keepInBackground: true } : undefined,
+      'Setup only enables background updates after an explicit opt-in');
     assert(sent.some(x => x.command === 'selectJvmPreset' && x.payload.preset === preset), `${preset} choice must reach the backend`);
     assert.equal(activeScreen(), 'onboarding-play-mode', 'Device selection must follow the backend to the play mode step');
     elements.get('playmode-back').fire('click');
     await settle();
     assert.equal(activeScreen(), 'onboarding-device', 'Play mode Back must return to the device choice');
+    assert.equal(elements.get('setup-background').checked, backgroundUpdatesEnabled, 'Setup must show the saved choice after going back');
     for (const other of ['low-end', 'smooth']) {
       assert.equal(elements.get('device-' + other).attributes['aria-pressed'], String(other === preset), 'Only the saved preset must be selected');
       assert.equal(elements.get('device-' + other).disabled, false, 'All preset choices must be enabled after saving');

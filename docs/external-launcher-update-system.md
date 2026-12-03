@@ -46,7 +46,7 @@ Window (DusmpLauncher)              Agent (DusmpLauncher --background)
     executable swap and rollback
 ```
 
-The agent is the same executable as the window, so it receives the signed updates along with it. Closing the window ends only the window, and the agent keeps running. Quit in the tray ends both.
+The agent is the same executable as the window, so it receives the signed updates along with it. If enabled, the agent keeps running after the window closes. Quit in the tray ends both.
 
 ## One update cycle
 
@@ -71,12 +71,12 @@ Implemented in `ExternalLauncherManager.SyncManagedFilesAsync`:
 
 | Scenario | What happens |
 |---|---|
-| Computer started | The agent starts in the tray and checks after 20 s |
+| Computer started | The agent starts and checks after 20 s if background updates and Start with the system are enabled |
 | Player never uses the external launcher | The main launcher updates itself, with no dependency on an external profile |
 | Agent already updated and the window opens | The window checks everything and fixes only what differs |
 | New version with the window open | The window checks every 30 min and applies it to the modpack and profiles |
 | New launcher with the window open | Shown as available only. It installs from the button, or the agent installs it when the window closes |
-| External launcher opened directly | The notifier mod compares versions and warns the player. The agent updates at its next check, once the game and launcher have closed |
+| External launcher opened directly | The notifier mod compares versions and warns the player. An enabled agent updates at its next check after the game and launcher close. Players can also open DUSMP to update. |
 
 ## Conflict protection
 
@@ -110,9 +110,9 @@ The Minecraft check reads process arguments (`Core/MinecraftProcesses.cs`), so o
 | Agent log | `<data>/logs/agent.log` (rotates at 2 MB) |
 | Autostart on Linux | `~/.config/autostart/dusmp-launcher.desktop` |
 | Autostart on Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `DUSMP Launcher` |
-| Options | `startWithSystem` and `keepInBackground` in `config.json`, on by default |
+| Options | `backgroundUpdatesEnabled` and `startWithSystem` in `config.json`. Enable background updates during setup or in Settings → System. |
 
-On Linux, the icon needs `libayatana-appindicator3` or `libappindicator3`. GNOME also needs the AppIndicator extension. With no tray, the agent keeps running and is managed from Settings > Updates.
+On Linux, the icon needs `libayatana-appindicator3` or `libappindicator3`. GNOME also needs the AppIndicator extension. With no tray, an enabled agent keeps running and is managed from Settings → System.
 
 ## What was done
 

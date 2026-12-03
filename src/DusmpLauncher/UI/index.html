@@ -83,6 +83,13 @@
           <h1 class="panel-title" id="device-title" data-i18n="onboarding.device.title"></h1>
           <p class="panel-sub" data-i18n="onboarding.device.subtitle"></p>
         </header>
+        <div id="setup-background-options" hidden>
+          <div class="check-row">
+            <input type="checkbox" id="setup-background" aria-describedby="setup-background-hint">
+            <label for="setup-background" data-i18n="updates.enableBackground"></label>
+          </div>
+          <p class="field-hint" id="setup-background-hint" data-i18n="updates.setupBackgroundHint"></p>
+        </div>
         <div class="device-choices" role="group" aria-labelledby="device-title">
           <button type="button" class="device-choice" id="device-low-end" aria-pressed="false">
             <span class="device-choice-title" data-i18n="onboarding.device.low-end.name"></span>
@@ -574,15 +581,15 @@
           <section class="settings-group" id="system-section">
             <h2 class="settings-group-title" data-i18n="system.title"></h2>
             <div class="check-row">
+              <input type="checkbox" id="set-keep-background">
+              <label for="set-keep-background" data-i18n="updates.enableBackground"></label>
+            </div>
+            <p class="field-hint" data-i18n="updates.enableBackgroundHint"></p>
+            <div class="check-row">
               <input type="checkbox" id="set-start-with-system">
               <label for="set-start-with-system" data-i18n="updates.startWithSystem"></label>
             </div>
-            <p class="field-hint" data-i18n="updates.startHint"></p>
-            <div class="check-row">
-              <input type="checkbox" id="set-keep-background">
-              <label for="set-keep-background" data-i18n="updates.keepBackground"></label>
-            </div>
-            <p class="field-hint" data-i18n="updates.keepHint"></p>
+            <p class="field-hint" data-i18n="updates.startAtLoginHint"></p>
             <div class="field">
               <label class="field-label" for="set-tray-mode" data-i18n="system.tray"></label>
               <select id="set-tray-mode" class="select">

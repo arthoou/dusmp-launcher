@@ -202,10 +202,8 @@ test('prepare produces a verified upload package without changing stable or requ
     const key = path.join(directory, 'ephemeral-key.pem');
     fs.writeFileSync(key, pair.privateKey.export({type: 'pkcs8', format: 'pem'}), {mode: 0o600});
     for (const [platform, extension, bytes] of [['linux', '', syntheticElf('1.3.0')], ['win', '.exe', syntheticPe()]]) {
-      for (const [component, name] of [['launcher', 'DusmpLauncher'], ['updater', 'DusmpUpdater']]) {
-        const target = path.join(root, 'dist', platform, component); fs.mkdirSync(target, {recursive: true});
-        fs.writeFileSync(path.join(target, name + extension), bytes, {mode: 0o755});
-      }
+      const target = path.join(root, 'dist', platform, 'launcher'); fs.mkdirSync(target, {recursive: true});
+      fs.writeFileSync(path.join(target, 'DusmpLauncher' + extension), bytes, {mode: 0o755});
     }
     const stable = path.join(directory, 'stable.json'), catalog = path.join(directory, 'modpack-catalog.json');
     fs.writeFileSync(stable, 'stable sentinel'); fs.writeFileSync(catalog, 'catalog sentinel');
@@ -265,7 +263,7 @@ test('ELF parser refuses wrong platform and publishing requires a working versio
 function linuxInstaller(t, overrides = {}) {
   const directory = temp(t), home = path.join(directory, 'home with spaces $percent%'), bundle = path.join(directory, 'bundle');
   fs.mkdirSync(bundle);
-  for (const name of ['DusmpLauncher', 'DusmpUpdater']) fs.writeFileSync(path.join(bundle, name), '#!/bin/sh\nprintf "1.3.0\\n"\n', {mode: 0o755});
+  fs.writeFileSync(path.join(bundle, 'DusmpLauncher'), '#!/bin/sh\nprintf "1.3.0\\n"\n', {mode: 0o755});
   fs.writeFileSync(path.join(bundle, 'README.txt'), 'Synthetic installer test.');
   fs.copyFileSync(path.resolve(__dirname, '../linux/install-launcher.sh'), path.join(bundle, 'install.sh'));
   const env = {...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: '', DUSMP_LAUNCHER_HOME: '', ...overrides};
@@ -364,7 +362,7 @@ test('Linux installer respects a real .NET FileShare.None runtime lock',
       {encoding: 'utf8', timeout: 30000, maxBuffer: 256 * 1024});
     assert.equal(build.status, 0, build.stderr + build.stdout);
     const home = path.join(directory, 'home'), bundle = path.join(directory, 'bundle'); fs.mkdirSync(bundle);
-    for (const name of ['DusmpLauncher', 'DusmpUpdater']) fs.writeFileSync(path.join(bundle, name), '#!/bin/sh\nprintf "1.3.0\\n"\n', {mode: 0o755});
+    fs.writeFileSync(path.join(bundle, 'DusmpLauncher'), '#!/bin/sh\nprintf "1.3.0\\n"\n', {mode: 0o755});
     fs.writeFileSync(path.join(bundle, 'README.txt'), 'Synthetic lock test.');
     fs.copyFileSync(path.resolve(__dirname, '../linux/install-launcher.sh'), path.join(bundle, 'install.sh'));
     const lock = path.join(home, '.local/share/DusmpLauncher/updates/instance.lock');

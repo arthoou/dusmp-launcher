@@ -4,6 +4,8 @@
    a game launcher: the artwork is the page, and the chrome floats on top of it.
    Everything here is scoped under .screen-main / .home so no other screen moves. */
 
+body:has(.screen-main.is-active) .app-bg { display: none; }
+
 .screen-main {
   padding: 0;
   overflow: hidden;
@@ -29,15 +31,7 @@
   inset: 0;
   z-index: 0;
   background: #0b0c10 url('app://launcher/assets/panorama.png') center 42% / cover no-repeat;
-  /* A very slow drift keeps a still image from looking like a dead screenshot.
-     40s is long enough that it reads as depth rather than as motion. */
-  animation: home-drift 48s ease-in-out infinite alternate;
-  will-change: transform;
-}
-
-@keyframes home-drift {
-  from { transform: scale(1.06) translate3d(-0.8%, 0, 0); }
-  to   { transform: scale(1.12) translate3d(0.8%, -1%, 0); }
+  transform: scale(1.06);
 }
 
 /* Two jobs: keep the bottom text legible, and stop the artwork from washing the
@@ -102,9 +96,8 @@
   padding: 6px 11px;
   font-size: 11.5px;
   border-radius: 999px;
-  background: #0b0d12a8;
+  background: #0b0d12cc;
   border: 1px solid #ffffff14;
-  backdrop-filter: blur(10px);
   white-space: nowrap;
   min-width: 0;
   max-width: 190px;
@@ -151,9 +144,8 @@
   gap: 9px;
   padding: 5px 12px 5px 5px;
   border-radius: 999px;
-  background: #0b0d12a8;
+  background: #0b0d12cc;
   border: 1px solid #ffffff14;
-  backdrop-filter: blur(10px);
   min-width: 0;
 }
 
@@ -203,9 +195,8 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #0b0d12a8;
+  background: #0b0d12cc;
   border: 1px solid #ffffff14;
-  backdrop-filter: blur(10px);
   display: grid;
   place-items: center;
   transition: background .15s, transform .15s;
@@ -241,7 +232,6 @@
   margin: 0;
   border-radius: 10px;
   background: #0b0d12d9;
-  backdrop-filter: blur(10px);
 }
 
 /* ---------- body: one bottom-anchored stack ---------- */
@@ -349,9 +339,8 @@
   padding: 0;
   border-radius: 12px;
   border: 1px solid #ffffff1f;
-  background: #0b0d12b8;
+  background: #0b0d12d0;
   color: #d7dade;
-  backdrop-filter: blur(10px);
   cursor: pointer;
   transition: background .15s, color .15s;
 }
@@ -391,28 +380,7 @@
   box-shadow: 0 6px 18px #ffb82933, 0 2px 0 #ffffff29 inset;
 }
 
-/* A slow sheen so the primary action has a little life without blinking at the
-   player. It only runs while the button is actually usable. */
-.screen-main .btn-play:not(:disabled)::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 42%;
-  left: -60%;
-  background: linear-gradient(100deg, transparent, #fff6 50%, transparent);
-  animation: home-sheen 4.6s ease-in-out 1.4s infinite;
-}
-
-@keyframes home-sheen {
-  0%   { left: -60%; }
-  38%  { left: 130%; }
-  100% { left: 130%; }
-}
-
-/* Stop: the same control, now destructive. Red rather than gold so a running
-   game is never confused with an idle one at a glance, and no sheen — this is
-   not something to invite a click on. */
+/* Use red for Stop so the running state is clear. */
 .screen-main .btn-play.is-stop,
 .screen-main .btn-play.is-stop:disabled {
   color: #fff1f1;
@@ -441,7 +409,6 @@
   border: 1px solid #ffffff1f;
   box-shadow: none;
   opacity: 1;
-  backdrop-filter: blur(8px);
   font-size: 14px;
   font-weight: 600;
   letter-spacing: .01em;
@@ -528,9 +495,8 @@
   max-height: clamp(76px, 15vh, 118px);
   padding: 11px 14px;
   border-radius: 12px;
-  background: #0b0d12b8;
+  background: #0b0d12d0;
   border: 1px solid #ffffff12;
-  backdrop-filter: blur(14px);
   overflow: auto;
   overscroll-behavior: contain;
   animation: home-rise .42s .12s cubic-bezier(.22, .68, .36, 1) both;
@@ -659,9 +625,8 @@
   align-items: center;
   min-width: 0;
   border-radius: 999px;
-  background: #0b0d12a8;
+  background: #0b0d12cc;
   border: 1px solid #ffffff14;
-  backdrop-filter: blur(10px);
 }
 
 .player-chip-wrap > .player-chip {
@@ -714,7 +679,6 @@
   background: #0c0e13f5;
   border: 1px solid #ffffff1f;
   box-shadow: 0 18px 46px #000b;
-  backdrop-filter: blur(14px);
   animation: drawer-in .14s ease-out;
 }
 
@@ -839,7 +803,6 @@
   background: #0c0e13fa;
   border: 1px solid #ffffff1f;
   box-shadow: 0 16px 42px #000c;
-  backdrop-filter: blur(14px);
 }
 
 .ctx-item {
@@ -900,9 +863,8 @@
   padding: var(--edition-padding);
   margin-bottom: 12px;
   border-radius: 999px;
-  background: #0b0d12a8;
+  background: #0b0d12cc;
   border: 1px solid #ffffff14;
-  backdrop-filter: blur(10px);
   /* The home screen is a grid, and a cell stretches its contents: the pill came
      out as a bar running most of the width with its two buttons huddled at one
      end. It is only ever as wide as the names it holds. */

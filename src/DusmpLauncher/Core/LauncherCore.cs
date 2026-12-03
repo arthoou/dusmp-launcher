@@ -341,6 +341,8 @@ public sealed class LauncherCore : ILauncherCore
         Mutate(s => s with
         {
             FirstLaunch = config.FirstLaunch,
+            BackgroundUpdatesSupported = _background is not null,
+            BackgroundUpdatesEnabled = config.KeepInBackground,
             JvmPreset = config.Game.JvmPreset,
             Language = _languages.CurrentTag,
             RightToLeft = _languages.IsRightToLeft,
@@ -1356,7 +1358,7 @@ public sealed class LauncherCore : ILauncherCore
         launcherVersion = LauncherVersion,
         supported = _updateCoordinator is not null,
         status = _updateStatus?.Read() ?? new Background.UpdateSnapshot(),
-        startWithSystem = _config.Current.StartWithSystem,
+        startWithSystem = _config.Current.KeepInBackground && _config.Current.StartWithSystem,
         keepInBackground = _config.Current.KeepInBackground,
         trayIcon = _config.Current.TrayIcon,
         discordPresence = _config.Current.DiscordPresence,
@@ -1382,12 +1384,13 @@ public sealed class LauncherCore : ILauncherCore
         await _mutex.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            _config.Current.StartWithSystem = startWithSystem;
+            _config.Current.StartWithSystem = keepInBackground && startWithSystem;
             _config.Current.KeepInBackground = keepInBackground;
             if (trayIcon is not null) _config.Current.TrayIcon = trayIcon;
             if (discordPresence is { } presence) _config.Current.DiscordPresence = presence;
             await _config.SaveAsync(ct).ConfigureAwait(false);
             _background?.Apply(_config.Current);
+            Mutate(s => s with { BackgroundUpdatesEnabled = keepInBackground });
         }
         finally { _mutex.Release(); }
     }

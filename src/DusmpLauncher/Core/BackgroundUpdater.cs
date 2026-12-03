@@ -8,7 +8,7 @@ using DusmpLauncher.Network;
 namespace DusmpLauncher.Core;
 
 /// <summary>
-/// Headless DUSMP updater process. It reuses the launcher manifest, file ledger,
+/// Shared modpack update pass. It reuses the launcher manifest, file ledger,
 /// download verifier and external-instance registry instead of maintaining a
 /// second update implementation.
 /// </summary>
@@ -36,20 +36,6 @@ public sealed class BackgroundUpdater
         _report = new UpdateReport();
         await UpdateAllAsync(_stop).ConfigureAwait(false);
         return _report;
-    }
-
-    public async Task RunAsync(bool once)
-    {
-        var minutes=int.TryParse(Environment.GetEnvironmentVariable("DUSMP_UPDATER_POLL_MINUTES"),out var configured)?Math.Clamp(configured,5,1440):30;
-        do
-        {
-            try { await UpdateAllAsync(_stop).ConfigureAwait(false); }
-            catch(OperationCanceledException) when(_stop.IsCancellationRequested) { break; }
-            catch(Exception ex) { Console.Error.WriteLine($"Updater: {ex.Message}"); }
-            if(once||_stop.IsCancellationRequested)break;
-            try { await Task.Delay(TimeSpan.FromMinutes(minutes),_stop).ConfigureAwait(false); }
-            catch(OperationCanceledException) when(_stop.IsCancellationRequested) { break; }
-        } while(!_stop.IsCancellationRequested);
     }
 
     private async Task UpdateAllAsync(CancellationToken ct)

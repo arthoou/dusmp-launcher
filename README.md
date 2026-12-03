@@ -265,24 +265,13 @@ Referências de formato: [CLI do Prism](https://prismlauncher.org/wiki/getting-s
 [perfis Win32/Store no instalador Fabric](https://github.com/FabricMC/fabric-installer/blob/master/src/main/java/net/fabricmc/installer/client/ProfileInstaller.java),
 [armazenamento do Flatpak](https://docs.flatpak.org/en/latest/sandbox-permissions.html).
 
-### DUSMP Updater
+### Atualizações em segundo plano
 
-`src/DusmpUpdater` gera um executável separado para atualização em segundo
-plano. Por padrão, ele consulta a API a cada 30 minutos, aplica o manifesto
-validado e os downloads com SHA-256 à instalação DUSMP e sincroniza as
-instâncias Prism e perfis oficiais gerenciados sem abrir o Minecraft. Respeita as escolhas de
-mods opcionais, o registro de arquivos do launcher e as pastas pessoais. Use
-`DUSMP_UPDATER_POLL_MINUTES` para alterar o intervalo ou `DusmpUpdater --once`
-para fazer uma única verificação.
-
-Publique o updater como executável autocontido para cada sistema. No Linux,
-`packaging/linux/install-updater.sh <diretório-publicado>` instala e ativa o
-serviço systemd do usuário. No Windows, registre a tarefa de login com
-`packaging/windows/install-updater-task.ps1 -UpdaterExe <caminho>`. Ambos
-iniciam o processo em segundo plano no login do usuário. Este build ainda não
-inclui ícone de bandeja nem janela gráfica própria de progresso. Esse processo
-mantém os modpacks; a atualização do executável é responsabilidade do próprio
-launcher e de seu helper de troca, conforme o fluxo de releases acima.
+As atualizações em segundo plano vêm desativadas. É possível ativá-las durante
+a configuração inicial ou em Configurações → Sistema. O próprio launcher
+executa o agente em segundo plano, que verifica atualizações do aplicativo,
+dos modpacks e dos perfis externos gerenciados. A opção de iniciar com o sistema
+controla se o agente também inicia ao entrar na sessão.
 
 ## O contrato da API
 
