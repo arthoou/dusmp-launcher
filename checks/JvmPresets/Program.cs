@@ -185,6 +185,13 @@ try
             $"Reloading {profile.Preset} must normalize the stored ID and preserve a manually adjusted heap.");
     }
 
+    config.Current.Game.CodeCacheRelief = true;
+    // Saving the form sends a new object without the crash-recovery flag.
+    await core.SaveSettingsAsync(new GameSettings { JvmPreset = JvmPresets.LowEnd, MaxRamMb = 4096 });
+    var afterRamChange = (await new ConfigStore(paths).LoadAsync()).Game;
+    Require(afterRamChange.CodeCacheRelief && afterRamChange.MaxRamMb == 4096 && !afterRamChange.AutomaticRam,
+        "A manual RAM change must keep the launcher-managed code-cache relief flag.");
+
     await core.FinishOnboardingAsync();
     Require(shortcutCalls == 1 && shortcutsAfterSetup && !config.Current.FirstLaunch,
         "Finishing setup must create shortcuts after saving the completed configuration.");

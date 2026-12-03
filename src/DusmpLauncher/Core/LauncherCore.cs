@@ -677,6 +677,7 @@ public sealed class LauncherCore : ILauncherCore
                 await _modpack.CommitAsync(plan, token).ConfigureAwait(false);
                 foreach (var changed in plan.ToDownload.Where(file => PerformanceProfile.IsProfileFile(file.File.Path)))
                     _config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(_editionPaths.Instance) + "|" + changed.File.Path.Replace('\\', '/'));
+                PerformanceProfile.Apply(_editionPaths.Instance, _editionPaths.Edition, _config.Current, compatibilityOnly: true);
                 _config.Current.InstalledModpackVersion = plan.Manifest.Version;
                 await _config.SaveAsync(token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
@@ -1882,9 +1883,21 @@ public sealed class LauncherCore : ILauncherCore
         await _mutex.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            _config.Current.Game = settings;
+            // The settings form owns these fields. CodeCacheRelief is set by crash diagnosis.
+            var game = _config.Current.Game;
+            game.JvmPreset = settings.JvmPreset;
+            game.AutomaticRam = settings.AutomaticRam;
+            game.MaxRamMb = settings.MaxRamMb;
+            game.MinRamMb = settings.MinRamMb;
+            game.ExtraJvmArgs = settings.ExtraJvmArgs;
+            game.JavaPath = settings.JavaPath;
+            game.Fullscreen = settings.Fullscreen;
+            game.WindowWidth = settings.WindowWidth;
+            game.WindowHeight = settings.WindowHeight;
+            game.CloseOnLaunch = settings.CloseOnLaunch;
+            game.DownloadConcurrency = settings.DownloadConcurrency;
             await _config.SaveAsync(ct).ConfigureAwait(false);
-            Mutate(s => s with { JvmPreset = settings.JvmPreset });
+            Mutate(s => s with { JvmPreset = game.JvmPreset });
         }
         finally { _mutex.Release(); }
     }
@@ -1895,19 +1908,9 @@ public sealed class LauncherCore : ILauncherCore
         var root = Path.GetFullPath(CurrentGameDirectory());
         var lowEnd = config.Game.JvmPreset == JvmPresets.LowEnd;
         StandardConfigs.ApplyDefaults(root, config.Edition, lowEnd);
-        if (!lowEnd) return;
-
-        config.PerformanceProfileApplied ??= new Dictionary<string, int>();
-        bool changed = false;
-        string Key(string relative) => root + "|" + relative;
         var keepBackups = config.PlayMode != "external" || config.ExternalLauncherId is not ("modrinth" or "curseforge");
-
-        PerformanceProfile.Apply(root,
-            relative => !config.PerformanceProfileApplied.TryGetValue(Key(relative), out var generation) || generation != config.PerformanceProfileGeneration,
-            relative => { config.PerformanceProfileApplied[Key(relative)] = config.PerformanceProfileGeneration; changed = true; },
-            createBackup: keepBackups,
-            applyOptions: !StandardConfigs.IsIslands(config.Edition));
-        if (changed) await _config.SaveAsync(ct).ConfigureAwait(false);
+        if (PerformanceProfile.Apply(root, config.Edition, config, createBackup: keepBackups))
+            await _config.SaveAsync(ct).ConfigureAwait(false);
     }
 
     private void RequireDevicePresetForSetup()

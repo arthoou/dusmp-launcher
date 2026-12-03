@@ -130,6 +130,7 @@ public sealed class BackgroundUpdater
         StandardConfigs.ApplyDefaults(paths.Instance, edition, lowEnd);
         foreach (var changed in plan.ToDownload.Where(x => PerformanceProfile.IsProfileFile(x.File.Path)))
             config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(paths.Instance) + "|" + changed.File.Path.Replace('\\', '/'));
+        if (PerformanceProfile.Apply(paths.Instance, edition, config.Current, compatibilityOnly: true)) _report.Changed = true;
         if (active) config.Current.InstalledModpackVersion = manifest.Version;
         await config.SaveAsync(ct).ConfigureAwait(false);
         foreach (var installation in installations.Where(x => x.Managed && x.Launcher is ("prism" or "official" or "modrinth" or "curseforge" or "polymc" or "multimc")))
@@ -149,6 +150,8 @@ public sealed class BackgroundUpdater
                 var root = ExternalLauncherManager.ContentRoot(installation);
                 StandardConfigs.ApplyDefaults(root, edition, lowEnd);
                 foreach (var relative in changed) config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(root) + "|" + relative);
+                if (PerformanceProfile.Apply(root, edition, config.Current, createBackup: installation.Launcher is not ("modrinth" or "curseforge"), compatibilityOnly: true))
+                    _report.Changed = true;
                 await UpdateNotifierInstaller.InstallAsync(root, manifest, edition, ct).ConfigureAwait(false);
                 await config.SaveAsync(ct).ConfigureAwait(false);
                 if (installation.Launcher == "official")

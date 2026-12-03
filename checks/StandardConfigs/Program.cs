@@ -40,6 +40,23 @@ try
     Expect(!File.Exists(Path.Combine(disabled, "config", "DistantHorizons.toml")), "A disabled mod should not get a config.");
     Expect(!File.Exists(Path.Combine(disabled, "options.txt")), "Islands options must not be used by Pre-DUSMP.");
 
+    var preSmp = Profile("pre-smp");
+    File.WriteAllText(Path.Combine(preSmp, "mods", "modernfix-neoforge.jar"), "");
+    File.WriteAllText(Path.Combine(preSmp, "mods", "jei-neoforge.jar"), "");
+    Directory.CreateDirectory(Path.Combine(preSmp, "config", "jei"));
+    const string modernFixRelative = "config/modernfix-mixins.properties";
+    var modernFix = Path.Combine(preSmp, modernFixRelative);
+    var jei = Path.Combine(preSmp, "config", "jei", "jei-client.ini");
+    File.WriteAllText(modernFix, "mixin.perf.dynamic_resources=true\notherSetting=true\n");
+    File.WriteAllText(jei, "[performance]\r\n\tlowMemorySlowSearchEnabled = false  # keep\r\n[lookups]\r\n\tlookupBlockTagsEnabled = false\r\n");
+    var profileConfig = new LauncherConfig { Game = new GameSettings { JvmPreset = JvmPresets.LowEnd } };
+    profileConfig.PerformanceProfileApplied[Path.GetFullPath(preSmp) + "|" + modernFixRelative] = profileConfig.PerformanceProfileGeneration;
+    Expect(PerformanceProfile.Apply(preSmp, "pre-dusmp", profileConfig, compatibilityOnly: true), "Migrate the previous Pre-SMP defaults.");
+    Expect(File.ReadAllText(modernFix) == "mixin.perf.dynamic_resources=false\notherSetting=true\n", "Disable Dynamic Resources without changing other flags.");
+    Expect(File.ReadAllText(jei) == "[performance]\r\n\tlowMemorySlowSearchEnabled = true  # keep\r\n[lookups]\r\n\tlookupBlockTagsEnabled = false\r\n", "Keep unrelated JEI settings and comments.");
+    Expect(!PerformanceProfile.Apply(preSmp, "pre-dusmp", profileConfig, compatibilityOnly: true), "Apply the new settings once per profile.");
+    Expect(!PerformanceProfile.Apply(islands, "islands", profileConfig, compatibilityOnly: true), "Do not apply Pre-SMP compatibility settings to Islands.");
+
     Console.WriteLine("PASS: Islands options and Distant Horizons profile defaults preserve player edits.");
 }
 finally { Directory.Delete(work, recursive: true); }
