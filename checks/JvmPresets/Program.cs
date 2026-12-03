@@ -13,25 +13,21 @@ void Require(bool condition, string detail)
     if (!condition) throw new InvalidOperationException(detail);
 }
 
-Require(JvmPresets.IsKnown(JvmPresets.Low8Gb) && JvmPresets.IsKnown(JvmPresets.Default) && JvmPresets.IsKnown(JvmPresets.Smooth),
-    "All three device presets must be recognized.");
+Require(JvmPresets.IsKnown(JvmPresets.LowEnd) && JvmPresets.IsKnown(JvmPresets.Smooth),
+    "Both device presets must be recognized.");
 Require(!JvmPresets.IsKnown(null) && !JvmPresets.IsKnown("unknown"), "An absent or invalid preset must not count as a completed device choice.");
 
 // Selecting a device sets an initial heap budget. The launch path must continue
 // to respect the player's later RAM adjustment rather than reapplying defaults.
 var settings = new GameSettings { ExtraJvmArgs = "-Dpack.setting=retained" };
-JvmPresets.Apply(settings, JvmPresets.Low8Gb);
-Require(settings.JvmPreset == JvmPresets.Low8Gb && settings.MinRamMb == 1024 && settings.MaxRamMb == 4096,
-    "Low 8GB must initially use a 1 GB minimum and 4 GB maximum heap.");
-Require(settings.ExtraJvmArgs == "-Dpack.setting=retained", "Low 8GB must preserve unrelated custom arguments.");
-Require(JvmPresets.BuildArguments(settings).Contains("-XX:+UseG1GC"), "Low 8GB must select G1.");
-JvmPresets.Apply(settings, JvmPresets.Default);
-Require(settings.JvmPreset == JvmPresets.Default && settings.MinRamMb == 1024 && settings.MaxRamMb == 8192,
-    "Default must initially use a 1 GB minimum and 8 GB maximum heap.");
+var detectedHeap = ConfigStore.DetectDefaultMaxRamMb();
+JvmPresets.Apply(settings, JvmPresets.LowEnd);
+Require(settings.JvmPreset == JvmPresets.LowEnd && settings.MinRamMb == 1024 && settings.MaxRamMb == detectedHeap && settings.AutomaticRam,
+    "Low-end must use the automatic heap and a 1 GiB starting heap.");
 Require(settings.ExtraJvmArgs == "-Dpack.setting=retained", "Selecting a preset must preserve the player's custom arguments.");
 var arguments = JvmPresets.BuildArguments(settings);
-Require(arguments.Contains("-XX:+UseG1GC") && !arguments.Contains("-XX:+UseZGC"), "Default must select only G1.");
-var relief = new GameSettings { JvmPreset = JvmPresets.Low8Gb, MinRamMb = 1024, MaxRamMb = 4096, ExtraJvmArgs = "-Dkeep=1" };
+Require(arguments.Contains("-XX:+UseG1GC") && !arguments.Contains("-XX:+UseZGC"), "Low-end must select only G1.");
+var relief = new GameSettings { JvmPreset = JvmPresets.LowEnd, MinRamMb = 1024, MaxRamMb = 4096, ExtraJvmArgs = "-Dkeep=1" };
 Require(!JvmPresets.BuildArguments(relief).Any(x => x.Contains("CodeCache")), "Without a code-cache crash no code-cache flag may be passed.");
 relief.CodeCacheRelief = true;
 var reliefArgs = JvmPresets.BuildArguments(relief);
@@ -45,25 +41,25 @@ Require(reliefArgs.Count(x => x.Contains("ReservedCodeCacheSize")) == 1 && relie
 var legacyRelief = new GameSettings { JvmPreset = null, CodeCacheRelief = true };
 Require(JvmPresets.BuildArguments(legacyRelief).Contains("-XX:ReservedCodeCacheSize=512m"), "Legacy setups get the relief too.");
 
-var former = new LauncherConfig { Game = new GameSettings { JvmPreset = JvmPresets.Default, MinRamMb = 1024, MaxRamMb = 6144 } };
-ConfigStore.Normalize(former);
-Require(former.Game.MaxRamMb == 8192, "A saved 16 GB low preset must move from 6 GB to 8 GB.");
-former.Game.MaxRamMb = 6144;
-ConfigStore.Normalize(former);
-Require(former.Game.MaxRamMb == 6144, "6 GB chosen by hand after the correction must be kept.");
-var custom = new LauncherConfig { Game = new GameSettings { JvmPreset = JvmPresets.Default, MinRamMb = 1024, MaxRamMb = 7168 } };
+foreach (var old in new[] { ("low8gb", 4096), ("standard", 8192), ("default", 6144), ("smooth", 10240) })
+{
+    var config = new LauncherConfig { Game = new GameSettings { JvmPreset = old.Item1, MaxRamMb = old.Item2 } };
+    ConfigStore.Normalize(config);
+    Require(config.Game.JvmPreset == (old.Item1 == JvmPresets.Smooth ? JvmPresets.Smooth : JvmPresets.LowEnd)
+        && config.Game.AutomaticRam && config.Game.MaxRamMb == detectedHeap, "Old preset defaults must migrate to automatic RAM.");
+}
+var custom = new LauncherConfig { Game = new GameSettings { JvmPreset = "standard", MinRamMb = 1024, MaxRamMb = 7168 } };
 ConfigStore.Normalize(custom);
-Require(custom.Game.MaxRamMb == 7168, "A heap the player adjusted must not be replaced.");
-var otherPreset = new LauncherConfig { Game = new GameSettings { JvmPreset = JvmPresets.Low8Gb, MinRamMb = 1024, MaxRamMb = 6144 } };
-ConfigStore.Normalize(otherPreset);
-Require(otherPreset.Game.MaxRamMb == 6144, "Only the 16 GB low preset is corrected.");
+Require(custom.Game.JvmPreset == JvmPresets.LowEnd && !custom.Game.AutomaticRam && custom.Game.MaxRamMb == 7168,
+    "A heap the player adjusted must not be replaced.");
 settings.MaxRamMb = 7168;
 _ = JvmPresets.BuildArguments(settings);
 Require(settings.MaxRamMb == 7168, "Building launch arguments must not reset manually adjusted RAM.");
 
 JvmPresets.Apply(settings, JvmPresets.Smooth);
-Require(settings.JvmPreset == JvmPresets.Smooth && settings.MinRamMb == 2048 && settings.MaxRamMb == 10240,
-    "Smooth must initially use a 2 GB minimum and 10 GB maximum heap.");
+Require(settings.JvmPreset == JvmPresets.Smooth && settings.MinRamMb == Math.Min(2048, detectedHeap)
+    && settings.MaxRamMb == detectedHeap && settings.AutomaticRam,
+    "Standard must use the automatic heap and start with up to 2 GiB.");
 arguments = JvmPresets.BuildArguments(settings);
 Require(arguments.Contains("-XX:+UseZGC") && arguments.Contains("-XX:+ZGenerational") && !arguments.Contains("-XX:+UseG1GC"),
     "Smooth must select Java 21 Generational ZGC without selecting G1.");
@@ -81,7 +77,7 @@ Require(!arguments.Any(x => x.StartsWith("-Xms", StringComparison.Ordinal) || x.
     "Preset launch arguments must not override the adjustable heap fields.");
 Require(arguments.Contains("-Dpack.label=hello world"), "A quoted custom property must remain one argument.");
 
-foreach (var preset in new[] { JvmPresets.Low8Gb, JvmPresets.Default })
+foreach (var preset in new[] { JvmPresets.LowEnd, "low8gb", "standard" })
 {
     settings.ExtraJvmArgs = "-XX:+UseZGC -XX:+ZGenerational -XX:SoftMaxHeapSize=8G -XX:ZUncommitDelay=120 -Xms8G -Xmx16G -XX:InitialHeapSize=8G -XX:MinHeapSize=8G -XX:MaxHeapSize=16G -Dother=keep";
     JvmPresets.Apply(settings, preset);
@@ -110,9 +106,10 @@ catch (ArgumentException) { rejected = true; }
 Require(rejected && legacy.JvmPreset is null && legacy.MaxRamMb == 8192, "An invalid choice must be rejected without replacing existing settings.");
 
 settings.MaxRamMb = 8192;
+settings.AutomaticRam = false;
 var saved = JsonSerializer.Serialize(settings, BridgeProtocol.Json);
 var restored = JsonSerializer.Deserialize<GameSettings>(saved, BridgeProtocol.Json)!;
-Require(restored.JvmPreset == JvmPresets.Default && restored.MaxRamMb == 8192,
+Require(restored.JvmPreset == JvmPresets.LowEnd && !restored.AutomaticRam && restored.MaxRamMb == 8192,
     "Preset selection and a RAM override must both survive saving and loading.");
 
 var previousHome = Environment.GetEnvironmentVariable("DUSMP_LAUNCHER_HOME");
@@ -166,9 +163,8 @@ try
     }
     foreach (var profile in new[]
     {
-        (Preset: JvmPresets.Low8Gb, MinRamMb: 1024, MaxRamMb: 4096),
-        (Preset: JvmPresets.Standard, MinRamMb: 2048, MaxRamMb: 8192),
-        (Preset: JvmPresets.Smooth, MinRamMb: 2048, MaxRamMb: 10240),
+        (Preset: JvmPresets.LowEnd, MinRamMb: 1024, MaxRamMb: detectedHeap),
+        (Preset: JvmPresets.Smooth, MinRamMb: Math.Min(2048, detectedHeap), MaxRamMb: detectedHeap),
     })
     {
         core.GoToScreen(BridgeProtocol.Screens.OnboardingDevice);
@@ -182,6 +178,7 @@ try
             && reloaded.Game.MaxRamMb == profile.MaxRamMb, $"The initial {profile.Preset} choice must survive saving and loading.");
         core.CurrentSettings.JvmPreset = " " + profile.Preset.ToUpperInvariant() + " ";
         core.CurrentSettings.MaxRamMb = 8192;
+        core.CurrentSettings.AutomaticRam = false;
         await core.SaveSettingsAsync(core.CurrentSettings);
         reloaded = await new ConfigStore(paths).LoadAsync();
         Require(reloaded.Game.JvmPreset == profile.Preset && reloaded.Game.MaxRamMb == 8192,
@@ -205,7 +202,7 @@ try
     catch (LauncherException ex) when (ex.ErrorKey == "error.device.required") { upgradeBlocked = true; }
     Require(upgradeBlocked && core.State.Screen == BridgeProtocol.Screens.OnboardingDevice,
         "An upgraded installation must also ask once when it has no device selection.");
-    await core.SetJvmPresetAsync(JvmPresets.Standard);
+    await core.SetJvmPresetAsync(JvmPresets.Smooth);
     Require(!config.Current.FirstLaunch && core.State.Screen == BridgeProtocol.Screens.Main,
         "An upgrade device choice must return to the home screen without restarting account onboarding.");
 }

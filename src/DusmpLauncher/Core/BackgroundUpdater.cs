@@ -126,7 +126,9 @@ public sealed class BackgroundUpdater
             if (!result.Success) throw new IOException(result.Failed.FirstOrDefault()?.Detail ?? "Download was cancelled.");
         }
         await managed.CommitAsync(plan, ct).ConfigureAwait(false);
-        foreach (var changed in plan.ToDownload.Where(x => PerformanceProfile.IsProfileFile(x.File.Path) || StandardConfigs.Owns(x.File.Path)))
+        var lowEnd = config.Current.Game.JvmPreset == JvmPresets.LowEnd;
+        StandardConfigs.ApplyDefaults(paths.Instance, edition, lowEnd);
+        foreach (var changed in plan.ToDownload.Where(x => PerformanceProfile.IsProfileFile(x.File.Path)))
             config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(paths.Instance) + "|" + changed.File.Path.Replace('\\', '/'));
         if (active) config.Current.InstalledModpackVersion = manifest.Version;
         await config.SaveAsync(ct).ConfigureAwait(false);
@@ -145,6 +147,7 @@ public sealed class BackgroundUpdater
                 var changed = await external.SyncManagedFilesAsync(installation, manifest, choices, ct).ConfigureAwait(false);
                 if (changed.Count > 0) _report.Changed = true;
                 var root = ExternalLauncherManager.ContentRoot(installation);
+                StandardConfigs.ApplyDefaults(root, edition, lowEnd);
                 foreach (var relative in changed) config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(root) + "|" + relative);
                 await UpdateNotifierInstaller.InstallAsync(root, manifest, edition, ct).ConfigureAwait(false);
                 await config.SaveAsync(ct).ConfigureAwait(false);

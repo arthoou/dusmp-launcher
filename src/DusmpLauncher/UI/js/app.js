@@ -473,17 +473,17 @@
   function renderDevicePreset() {
     const preset = editingSettings ? settingsJvmPreset : state.jvmPreset;
     $('device-back').hidden = !editingSettings && !state.firstLaunch;
-    for (const id of ['low8gb', 'default', 'smooth']) {
+    for (const id of ['low-end', 'smooth']) {
       const button = $('device-' + id);
-      button.classList.toggle('is-selected', preset === (id === 'default' ? 'standard' : id));
-      button.setAttribute('aria-pressed', String(preset === (id === 'default' ? 'standard' : id)));
+      button.classList.toggle('is-selected', preset === id);
+      button.setAttribute('aria-pressed', String(preset === id));
     }
-    text('settings-device-value', ['low8gb', 'standard', 'smooth'].includes(preset)
-      ? t('onboarding.device.' + (preset === 'standard' ? 'default' : preset) + '.name') : t('settings.devicePreset.unselected'));
+    text('settings-device-value', ['low-end', 'smooth'].includes(preset)
+      ? t('onboarding.device.' + preset + '.name') : t('settings.devicePreset.unselected'));
   }
   async function selectDevicePreset(preset) {
     return choose(async () => {
-      const controls = ['device-low8gb', 'device-default', 'device-smooth', 'device-back'].map($);
+      const controls = ['device-low-end', 'device-smooth', 'device-back'].map($);
       controls.forEach(button => button.disabled = true);
       try {
         fillSettings(await send('selectJvmPreset', { preset }));
@@ -871,8 +871,7 @@
     askedPerEdition = true;
     await refreshState(); screen(state.screen);
   });
-  bind('device-low8gb', () => selectDevicePreset('low8gb'));
-  bind('device-default', () => selectDevicePreset('standard'));
+  bind('device-low-end', () => selectDevicePreset('low-end'));
   bind('device-smooth', () => selectDevicePreset('smooth'));
   bind('device-back', () => goBack('onboarding-language'));
   bind('external-back', () => goBack('onboarding-play-mode'));
@@ -1073,18 +1072,24 @@
   bind('mods-back', () => goBack('onboarding-country'));
   $('language-search').oninput = e => renderLanguages(e.target.value); $('country-search').oninput = e => renderCountries(e.target.value);
   $('set-concurrency').oninput = e => $('set-concurrency-value').value = e.target.value;
-  $('set-ram').oninput = e => text('set-ram-value', `${e.target.value} MB`);
+  function showRamLimit() { text('set-ram-value', $('set-ram-auto').checked ? '50%' : `${$('set-ram').value} MB`); }
+  $('set-ram').oninput = () => { $('set-ram-auto').checked = false; showRamLimit(); };
+  $('set-ram-auto').onchange = showRamLimit;
   $('offline-username').oninput = async () => { const sequence = ++validationSequence; try { const r = await send('validateOfflineName', { username: $('offline-username').value }); if (sequence !== validationSequence) return; text('offline-error', r.errorKey ? t(r.errorKey) : ''); $('btn-offline-continue').disabled = !!r.errorKey; } catch (e) { showError(e); } };
   $('offline-username').onkeydown = e => { if (e.key === 'Enter' && !$('btn-offline-continue').disabled) $('btn-offline-continue').click(); };
   function fillSettings(s) {
     settingsJvmPreset = s.jvmPreset ?? null;
     settingsMinRamMb = s.minRamMb ?? 512;
     renderDevicePreset();
-    $('set-ram').value = s.maxRamMb || 4096; text('set-ram-value', `${$('set-ram').value} MB`); $('set-java-path').value = s.javaPath || ''; $('set-jvm-args').value = s.extraJvmArgs || '';
+    $('set-ram').max = Math.max(16384, s.maxRamMb || 0);
+    $('set-ram').value = s.maxRamMb || 4096;
+    $('set-ram-auto').checked = !!s.automaticRam;
+    showRamLimit();
+    $('set-java-path').value = s.javaPath || ''; $('set-jvm-args').value = s.extraJvmArgs || '';
     $('set-width').value = s.windowWidth || 854; $('set-height').value = s.windowHeight || 480; $('set-fullscreen').checked = !!s.fullscreen; $('set-close-on-launch').checked = !!s.closeOnLaunch;
     $('set-concurrency').value = s.downloadConcurrency || 6; $('set-concurrency-value').value = $('set-concurrency').value;
   }
-  function readSettings() { return { jvmPreset: settingsJvmPreset, maxRamMb: +$('set-ram').value, minRamMb: Math.min(settingsMinRamMb, +$('set-ram').value), javaPath: $('set-java-path').value || null, extraJvmArgs: $('set-jvm-args').value, windowWidth: +$('set-width').value, windowHeight: +$('set-height').value, fullscreen: $('set-fullscreen').checked, closeOnLaunch: $('set-close-on-launch').checked, downloadConcurrency: +$('set-concurrency').value }; }
+  function readSettings() { return { jvmPreset: settingsJvmPreset, automaticRam: $('set-ram-auto').checked, maxRamMb: +$('set-ram').value, minRamMb: Math.min(settingsMinRamMb, +$('set-ram').value), javaPath: $('set-java-path').value || null, extraJvmArgs: $('set-jvm-args').value, windowWidth: +$('set-width').value, windowHeight: +$('set-height').value, fullscreen: $('set-fullscreen').checked, closeOnLaunch: $('set-close-on-launch').checked, downloadConcurrency: +$('set-concurrency').value }; }
   window.external.receiveMessage(raw => {
     try { const m = JSON.parse(raw); if (m.kind === 'event') event(m.event, m.payload); else if (m.kind === 'response') { const p = pending.get(String(m.id)); if (p) { pending.delete(String(m.id)); clearTimeout(p.timer); m.ok ? p.resolve(m.result) : p.reject(Object.assign(Error(m.errorDetail || m.errorKey), { key: m.errorKey })); } } }
     catch (e) { console.error(e); }

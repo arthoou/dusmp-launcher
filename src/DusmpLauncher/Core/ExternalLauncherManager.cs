@@ -261,7 +261,9 @@ public sealed class ExternalLauncherManager
         var target = ContentRoot(installation);
         EnsureNoLinks(installation.InstancePath, target);
         Directory.CreateDirectory(target);
-        var selected = manifest.Files.Where(f => (f.OptionalId is null || optional.GetValueOrDefault(f.OptionalId, true)) && LauncherPaths.IsDeletable(f.Path)).ToArray();
+        var edition = installation.Edition ?? _paths.Edition ?? manifest.Edition;
+        var selected = manifest.Files.Where(f => (f.OptionalId is null || optional.GetValueOrDefault(f.OptionalId, true))
+            && LauncherPaths.IsDeletable(f.Path) && !StandardConfigs.Owns(edition, f.Path)).ToArray();
         var wanted = selected.Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var writeOnce = new HashSet<string>(installation.WriteOnceFiles, StringComparer.OrdinalIgnoreCase);
         var previouslyManaged = new HashSet<string>(installation.ManagedFiles, StringComparer.OrdinalIgnoreCase);
@@ -381,7 +383,7 @@ public sealed class ExternalLauncherManager
         }
         foreach (var old in installation.ManagedFiles.Where(x => !wanted.Contains(x)))
         {
-            if (writeOnce.Contains(old) || !LauncherPaths.IsDeletable(old)) continue;
+            if (writeOnce.Contains(old) || !LauncherPaths.IsDeletable(old) || StandardConfigs.Owns(edition, old)) continue;
             var file = ResolveUnder(target, old); EnsureNoLinks(target, file);
             if (IsDisabledMod(old) || (IsModJar(old) && File.Exists(file + ".disabled"))) continue;
             if (File.Exists(file)) File.Delete(file);

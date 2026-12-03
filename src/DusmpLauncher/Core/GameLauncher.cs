@@ -351,8 +351,9 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
         var version = await ResolveVersionAsync(versionId, ct).ConfigureAwait(false);
         var javaPath = await _java.ResolveJavaAsync(version, settings, progress: null, ct).ConfigureAwait(false);
 
-        var maxRam = settings.MaxRamMb > 0 ? settings.MaxRamMb : ConfigStore.DetectDefaultMaxRamMb();
+        var maxRam = settings.AutomaticRam || settings.MaxRamMb <= 0 ? ConfigStore.DetectDefaultMaxRamMb() : settings.MaxRamMb;
         var minRam = Math.Clamp(settings.MinRamMb, 256, maxRam);
+        var useLowMemoryTuning = JavaProvisioner.RequiredMajorVersion(version) == 21 && maxRam <= 4096;
 
         var option = new MLaunchOption
         {
@@ -365,7 +366,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
             FullScreen = settings.Fullscreen,
             GameLauncherName = LauncherBrand,
             GameLauncherVersion = LauncherVersion,
-            ExtraJvmArguments = ParseJvmArguments(settings, JavaProvisioner.RequiredMajorVersion(version) == 21),
+            ExtraJvmArguments = ParseJvmArguments(settings, useLowMemoryTuning),
         };
 
         // --width/--height alongside fullscreen only confuses the game, so the
@@ -401,7 +402,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
 
         OpenLogFile(versionId);
         _startedUtc = DateTime.UtcNow.AddSeconds(-2);
-        AppendLog($"[launcher] jvm: -Xms{settings.MinRamMb}m -Xmx{settings.MaxRamMb}m {string.Join(' ', JvmPresets.BuildArguments(settings, JavaProvisioner.RequiredMajorVersion(version) == 21))}", isError: false);
+        AppendLog($"[launcher] jvm: -Xms{minRam}m -Xmx{maxRam}m {string.Join(' ', JvmPresets.BuildArguments(settings, useLowMemoryTuning))}", isError: false);
 
         foreach (var repaired in ConfigRepair.RemoveEmptyJson(_gamePath.BasePath))
             AppendLog($"[launcher] removed empty config {repaired}; the mod recreates it with defaults", isError: false);

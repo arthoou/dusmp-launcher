@@ -20,7 +20,7 @@ internal static class PerformanceProfile
         "config/sodium-options.json" or "config/sodium-extra-options.json" or
         "config/roughlyenoughitems/config.json5" or "config/vista-client.toml";
 
-    internal static void Apply(string root, Func<string, bool> shouldApply, Action<string> applied, bool createBackup = true)
+    internal static void Apply(string root, Func<string, bool> shouldApply, Action<string> applied, bool createBackup = true, bool applyOptions = true)
     {
         // Backups are kept outside the pack files and never overwritten.
         var backup = Path.Combine(root, ".dusmp-profile-backups", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff"));
@@ -44,7 +44,7 @@ internal static class PerformanceProfile
             File.Move(tmp, path, true);
             applied(relative);
         }
-        Change("options.txt", text => SetLines(text, Options, ':'), true);
+        if (applyOptions) Change("options.txt", text => SetLines(text, Options, ':'), true);
         Change("config/gpu_booster_config.txt", text => SetLines(text, new() { ["renderbuffer_depth"] = "false" }, ':' ));
         Change("config/modernfix-mixins.properties", text => SetLines(text, new() { ["mixin.perf.dynamic_resources"] = "true" }, '='));
         Change("config/sodium-options.json", text => PatchJson(text, """{"quality":{"weather_quality":"FAST","leaves_quality":"FAST","enable_vignette":false},"performance":{"chunk_builder_threads":2},"advanced":{"cpu_render_ahead_limit":2}}"""));

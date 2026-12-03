@@ -41,15 +41,6 @@ public sealed partial class ConfigStore : IConfigStore
     private const int MaxHeapFloorMb = 1024;
     private const int MaxHeapCeilingMb = 65536;
 
-    /// <summary>Half of a 4 GB machine is below what a modded pack needs, so the default never goes under this.</summary>
-    private const int DefaultHeapFloorMb = 2048;
-
-    /// <summary>
-    /// Past 8 GB extra heap buys nothing for this pack and only makes GC pauses
-    /// longer, so the automatic default stops here even on a 64 GB machine.
-    /// </summary>
-    private const int DefaultHeapCeilingMb = 8192;
-
     private const int MinWindowWidth = 320;
     private const int MinWindowHeight = 240;
     private const int MaxWindowWidth = 7680;
@@ -237,23 +228,17 @@ public sealed partial class ConfigStore : IConfigStore
 
         // Unknown hand-edited presets act like a legacy custom setup. Choosing
         // a valid preset is still required before a new installation completes.
-        game.JvmPreset = JvmPresets.IsKnown(game.JvmPreset)
-            ? game.JvmPreset!.Trim().ToLowerInvariant()
-            : null;
-
-        // Once only, so a player who picks 6 GB by hand afterwards keeps it.
-        if (config.PresetHeapRevision < 1)
+        if (config.PresetHeapRevision < 2)
         {
-            if (game.JvmPreset == JvmPresets.Default && game.MaxRamMb == JvmPresets.FormerLowSixteenGbMaxRamMb)
-                game.MaxRamMb = JvmPresets.LowSixteenGbMaxRamMb;
-            config.PresetHeapRevision = 1;
+            if (JvmPresets.UsesOldDefaultHeap(game.JvmPreset, game.MaxRamMb)) game.AutomaticRam = true;
+            config.PresetHeapRevision = 2;
         }
+        game.JvmPreset = JvmPresets.Normalize(game.JvmPreset);
 
         game.DownloadConcurrency = Math.Clamp(game.DownloadConcurrency, 1, 16);
 
-        // 0 is the documented "decide for me": resolve it once, here, so nothing
-        // downstream has to know how to guess a heap size.
-        if (game.MaxRamMb <= 0)
+        if (game.MaxRamMb <= 0) game.AutomaticRam = true;
+        if (game.AutomaticRam)
             game.MaxRamMb = DetectDefaultMaxRamMb();
 
         game.MaxRamMb = Math.Clamp(game.MaxRamMb, MaxHeapFloorMb, MaxHeapCeilingMb);
@@ -282,9 +267,7 @@ public sealed partial class ConfigStore : IConfigStore
     }
 
     /// <summary>
-    /// Heap to use when the player never chose one: about half of installed RAM,
-    /// bounded so a 4 GB laptop still gets a playable pack and a workstation does
-    /// not hand the JVM 32 GB it will only make GC pauses out of.
+    /// Half the detected physical RAM, subject to the supported heap range.
     /// </summary>
     public static int DetectDefaultMaxRamMb()
     {
@@ -293,7 +276,7 @@ public sealed partial class ConfigStore : IConfigStore
             return FallbackMaxRamMb;
 
         var half = (int)Math.Min(totalMb / 2, int.MaxValue);
-        return Math.Clamp(half, DefaultHeapFloorMb, DefaultHeapCeilingMb);
+        return Math.Clamp(half, MaxHeapFloorMb, MaxHeapCeilingMb);
     }
 
     /// <summary>
@@ -467,6 +450,9 @@ public sealed partial class ConfigStore : IConfigStore
 
     private static long WindowsPhysicalMemoryMb()
     {
+        if (GetPhysicallyInstalledSystemMemory(out var installedKilobytes) && installedKilobytes > 0)
+            return (long)(installedKilobytes / 1024UL);
+
         var status = new MemoryStatusEx { dwLength = (uint)Marshal.SizeOf<MemoryStatusEx>() };
         if (!GlobalMemoryStatusEx(ref status))
             return 0;
@@ -492,4 +478,8 @@ public sealed partial class ConfigStore : IConfigStore
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetPhysicallyInstalledSystemMemory(out ulong totalMemoryInKilobytes);
 }

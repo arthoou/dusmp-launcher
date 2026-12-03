@@ -64,6 +64,7 @@
     <EmbeddedResource Include="Network/Fixtures/*.json" />
     <EmbeddedResource Include="Resources/UpdateNotifier/*.jar" />
     <EmbeddedResource Include="Resources/DistantHorizons.toml" LogicalName="DusmpLauncher.Resources.DistantHorizons.toml" />
+    <EmbeddedResource Include="Resources/Islands.options.txt" LogicalName="DusmpLauncher.Resources.Islands.options.txt" />
   </ItemGroup>
 
 </Project>

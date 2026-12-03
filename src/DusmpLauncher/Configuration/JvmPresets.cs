@@ -8,14 +8,10 @@ namespace DusmpLauncher.Configuration;
 /// </summary>
 public static class JvmPresets
 {
-    // Keep existing stored IDs and heap budgets when relabeling hardware tiers.
-    public const string Low8Gb = "low8gb";
-    public const string Default = "default";
+    public const string LowEnd = "low-end";
+    // This is the stored ID for the profile already shown to players as Standard.
     public const string Smooth = "smooth";
-    public const string Standard = "standard";
     public const int ProfileRevision = 1;
-    public const int LowSixteenGbMaxRamMb = 8192;
-    public const int FormerLowSixteenGbMaxRamMb = 6144;
 
     private static readonly HashSet<string> CollectorOptions = new(StringComparer.Ordinal)
     {
@@ -34,7 +30,15 @@ public static class JvmPresets
         "ZStatisticsInterval", "SoftMaxHeapSize",
     };
 
-    public static bool IsKnown(string? id) => Normalize(id) is Low8Gb or Default or Smooth or Standard;
+    public static bool IsKnown(string? id) => Normalize(id) is LowEnd or Smooth;
+
+    internal static bool UsesOldDefaultHeap(string? id, int maxRamMb) => id?.Trim().ToLowerInvariant() switch
+    {
+        "low8gb" => maxRamMb == 4096,
+        "default" or "standard" => maxRamMb is 6144 or 8192,
+        Smooth => maxRamMb == 10240,
+        _ => false,
+    };
 
     /// <summary>Applies a chosen preset without discarding unrelated custom arguments.</summary>
     public static void Apply(GameSettings settings, string id)
@@ -42,14 +46,9 @@ public static class JvmPresets
         ArgumentNullException.ThrowIfNull(settings);
         var preset = RequireKnown(id);
         settings.JvmPreset = preset;
-        settings.MinRamMb = preset is Smooth or Standard ? 2048 : 1024;
-        settings.MaxRamMb = preset switch
-        {
-            Low8Gb => 4096,
-            Smooth => 10240,
-            // 6 GB caused unstable crashes under Windows 11 memory management.
-            _ => LowSixteenGbMaxRamMb,
-        };
+        settings.AutomaticRam = true;
+        settings.MaxRamMb = ConfigStore.DetectDefaultMaxRamMb();
+        settings.MinRamMb = Math.Min(preset == Smooth ? 2048 : 1024, settings.MaxRamMb);
     }
 
     /// <summary>
@@ -78,7 +77,7 @@ public static class JvmPresets
         else
         {
             arguments.Add("-XX:+UseG1GC");
-            if (preset == Low8Gb && useLowMemoryTuning)
+            if (preset == LowEnd && useLowMemoryTuning)
             {
                 arguments.Add("-XX:-ClassUnloadingWithConcurrentMark");
                 arguments.Add("-XX:MinHeapFreeRatio=10");
@@ -126,19 +125,24 @@ public static class JvmPresets
         var equals = name.IndexOf('=');
         if (equals >= 0) name = name[..equals];
 
-        return (name is "ClassUnloadingWithConcurrentMark" or "MinHeapFreeRatio" or "MaxHeapFreeRatio" or "G1PeriodicGCInterval" or "G1PeriodicGCInvokesConcurrent" && (preset == Standard || preset == Low8Gb && useLowMemoryTuning))
+        return (name is "ClassUnloadingWithConcurrentMark" or "MinHeapFreeRatio" or "MaxHeapFreeRatio" or "G1PeriodicGCInterval" or "G1PeriodicGCInvokesConcurrent" && preset == LowEnd && useLowMemoryTuning)
             || CollectorOptions.Contains(name)
             || name is "InitialHeapSize" or "MinHeapSize" or "MaxHeapSize"
             || (preset == Smooth && name.StartsWith("G1", StringComparison.Ordinal))
             || (preset != Smooth && ZgcOptions.Contains(name));
     }
 
-    private static string? Normalize(string? id) => id?.Trim().ToLowerInvariant();
+    internal static string? Normalize(string? id) => id?.Trim().ToLowerInvariant() switch
+    {
+        "low8gb" or "default" or "standard" or LowEnd => LowEnd,
+        Smooth => Smooth,
+        _ => null,
+    };
 
     private static string RequireKnown(string? id)
     {
         var preset = Normalize(id);
-        if (preset is not (Low8Gb or Default or Smooth or Standard))
+        if (preset is null)
             throw new ArgumentException("Unknown JVM device preset.", nameof(id));
         return preset;
     }

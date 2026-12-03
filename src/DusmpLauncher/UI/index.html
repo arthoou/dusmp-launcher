@@ -84,25 +84,16 @@
           <p class="panel-sub" data-i18n="onboarding.device.subtitle"></p>
         </header>
         <div class="device-choices" role="group" aria-labelledby="device-title">
-          <button type="button" class="device-choice" id="device-low8gb" aria-pressed="false">
-            <span class="device-choice-tier" data-i18n="onboarding.device.low8gb.tier"></span>
-            <span class="device-choice-title" data-i18n="onboarding.device.low8gb.name"></span>
-            <span class="device-choice-memory" data-i18n="onboarding.device.low8gb.ram"></span>
-            <span class="device-choice-description" data-i18n="onboarding.device.low8gb.description"></span>
-          </button>
-          <button type="button" class="device-choice" id="device-default" aria-pressed="false">
-            <span class="device-choice-tier" data-i18n="onboarding.device.default.tier"></span>
-            <span class="device-choice-title" data-i18n="onboarding.device.default.name"></span>
-            <span class="device-choice-memory" data-i18n="onboarding.device.default.ram"></span>
-            <span class="device-choice-description" data-i18n="onboarding.device.default.description"></span>
+          <button type="button" class="device-choice" id="device-low-end" aria-pressed="false">
+            <span class="device-choice-title" data-i18n="onboarding.device.low-end.name"></span>
+            <span class="device-choice-description" data-i18n="onboarding.device.low-end.description"></span>
           </button>
           <button type="button" class="device-choice" id="device-smooth" aria-pressed="false">
-            <span class="device-choice-tier" data-i18n="onboarding.device.smooth.tier"></span>
             <span class="device-choice-title" data-i18n="onboarding.device.smooth.name"></span>
-            <span class="device-choice-memory" data-i18n="onboarding.device.smooth.ram"></span>
             <span class="device-choice-description" data-i18n="onboarding.device.smooth.description"></span>
           </button>
         </div>
+        <p class="field-hint device-memory-hint" data-i18n="onboarding.device.ramHint"></p>
         <footer class="panel-foot">
           <button type="button" class="btn btn-ghost" id="device-back" data-i18n="common.back"></button>
         </footer>
@@ -528,10 +519,11 @@
             </div>
             <div class="field field-inline">
               <label class="field-label" for="set-ram" data-i18n="settings.ram"></label>
-              <input type="range" id="set-ram" min="1024" max="16384" step="512" value="4096">
+              <input type="range" id="set-ram" min="1024" max="16384" step="1" value="4096">
               <output class="field-output" id="set-ram-value" for="set-ram"></output>
             </div>
             <p class="field-hint" id="set-ram-hint" data-i18n="settings.ramHint"></p>
+            <label class="check-row"><input type="checkbox" id="set-ram-auto"><span data-i18n="onboarding.device.ramHint"></span></label>
 
             <div class="field">
               <label class="field-label" for="set-java-path" data-i18n="settings.javaPath"></label>

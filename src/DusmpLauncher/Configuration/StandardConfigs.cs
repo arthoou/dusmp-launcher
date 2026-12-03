@@ -1,73 +1,98 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace DusmpLauncher.Configuration;
 
-/// <summary>
-/// Configs the launcher ships as the standard for every profile, whatever the device preset.
-/// A profile gets them once per <see cref="Revision"/> (after a backup of what was there), and
-/// again whenever the player switches the matching optional mod on, since that is an explicit
-/// "set it up for me".
-/// </summary>
+/// <summary>Seeds local defaults without taking ownership of the player's settings.</summary>
 internal static class StandardConfigs
 {
-    /// <summary>Raise it to push a changed template to profiles that already took the old one.</summary>
-    public const int Revision = 1;
+    private const string IslandsOptions = "options.txt";
+    private const string DistantHorizons = "config/DistantHorizons.toml";
+    private static readonly Lazy<string> IslandsTemplate = new(() => ReadResource("Islands.options.txt"));
+    private static readonly Lazy<string> StandardDistantHorizons = new(() => ReadResource("DistantHorizons.toml"));
+    private static readonly Lazy<string> LowDistantHorizons = new(BuildLowDistantHorizons);
 
-    public const string DistantHorizonsPath = "config/DistantHorizons.toml";
-    private const string DistantHorizonsResource = "DusmpLauncher.Resources.DistantHorizons.toml";
+    public static bool IsIslands(string? edition) => string.Equals(edition, "islands", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Files this class writes, so a modpack update that replaces one makes it apply again.</summary>
-    public static bool Owns(string relative) => string.Equals(relative.Replace('\\', '/'), DistantHorizonsPath, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>The optional-mod ids carry the version (distanthorizons-3-3-2-...), so they are matched by name.</summary>
-    public static bool IsDistantHorizonsMod(string? modId) => modId?.StartsWith("distanthorizons", StringComparison.OrdinalIgnoreCase) == true;
-
-    public static string Key(string root, string relative) => root + "|" + relative;
-
-    /// <summary>Distant Horizons only reads its config when its jar is there and switched on.</summary>
-    public static bool HasDistantHorizons(string root)
+    public static bool Owns(string? edition, string relative)
     {
+        var normalized = relative.Replace('\\', '/');
+        return normalized.Equals(DistantHorizons, StringComparison.OrdinalIgnoreCase)
+            || IsIslands(edition) && normalized.Equals(IslandsOptions, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static void ApplyDefaults(string root, string? edition, bool lowEnd)
+    {
+        if (IsIslands(edition))
+            Seed(root, IslandsOptions, IslandsTemplate.Value);
+
         var mods = Path.Combine(root, "mods");
-        return Directory.Exists(mods) && Directory.EnumerateFiles(mods, "*.jar").Any(file =>
-            Path.GetFileName(file).StartsWith("DistantHorizons", StringComparison.OrdinalIgnoreCase));
+        if (!Directory.Exists(mods) || !Directory.EnumerateFiles(mods, "*.jar").Any(file =>
+                Path.GetFileName(file).StartsWith("DistantHorizons", StringComparison.OrdinalIgnoreCase))) return;
+
+        var template = lowEnd ? LowDistantHorizons : StandardDistantHorizons;
+        var otherTemplate = lowEnd ? StandardDistantHorizons : LowDistantHorizons;
+        Seed(root, DistantHorizons, template.Value, otherTemplate.Value);
     }
 
-    /// <summary>Writes the standard to profiles that have not taken this revision yet.</summary>
-    public static void ApplyDefaults(string root, Func<string, bool> shouldApply, Action<string> applied, bool createBackup = true)
+    private static string BuildLowDistantHorizons()
     {
-        if (!HasDistantHorizons(root) || !shouldApply(DistantHorizonsPath)) return;
-        Write(root, DistantHorizonsPath, DistantHorizonsResource, createBackup);
-        applied(DistantHorizonsPath);
-    }
-
-    /// <summary>Replaces the config with the standard, keeping a copy of what the player had.</summary>
-    public static void Overwrite(string root, string relative, bool createBackup = true)
-    {
-        if (!Owns(relative)) throw new ArgumentException("Not a standard config.", nameof(relative));
-        Write(root, DistantHorizonsPath, DistantHorizonsResource, createBackup);
-    }
-
-    private static void Write(string root, string relative, string resource, bool createBackup)
-    {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)
-            ?? throw new InvalidOperationException($"The standard config {resource} is missing from the launcher.");
-        using var reader = new StreamReader(stream);
-        var text = reader.ReadToEnd();
-
-        var path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(path))
+        // The settings that differ in the VPS project's DH-low-end template.
+        var overrides = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            if (File.ReadAllText(path) == text) return;
-            if (createBackup)
-            {
-                var save = Path.Combine(root, ".dusmp-profile-backups", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff"), relative.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(save)!);
-                File.Copy(path, save, false);
-            }
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + ".dusmp-profile.tmp";
-        File.WriteAllText(temp, text);
-        File.Move(temp, path, true);
+            ["enableSsao"] = "false",
+            ["enableAntiAliasing"] = "false",
+            ["lodChunkRenderDistanceRadius"] = "32",
+            ["horizontalQuality"] = "\"LOW\"",
+            ["maxHorizontalResolution"] = "\"FOUR_BLOCKS\"",
+            ["verticalQuality"] = "\"LOW\"",
+            ["increaseQualityWhenZoomedIn"] = "false",
+            ["enableNoiseTexture"] = "false",
+            ["showLevelStatus"] = "true",
+            ["showGenerationProgress"] = "\"OVERLAY\"",
+            ["numberOfThreads"] = "2",
+            ["generationRequestRateLimit"] = "20",
+            ["syncOnLoadRateLimit"] = "50",
+        };
+        return Regex.Replace(StandardDistantHorizons.Value, @"^([ \t]*(\w+)[ \t]*=[ \t]*)[^\r\n]*", match =>
+            overrides.TryGetValue(match.Groups[2].Value, out var value) ? match.Groups[1].Value + value : match.Value,
+            RegexOptions.Multiline | RegexOptions.CultureInvariant);
     }
+
+    private static string ReadResource(string name)
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"DusmpLauncher.Resources.{name}")
+            ?? throw new InvalidOperationException($"The launcher is missing the default config {name}.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static void Seed(string root, string relative, string template, string? previousTemplate = null)
+    {
+        var path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+        var directory = Path.GetDirectoryName(path)!;
+        if (IsLink(root) || IsLink(directory) || IsLink(path)) return;
+
+        var exists = File.Exists(path);
+        // Only a byte-for-byte match (ignoring line endings) is safe to migrate.
+        // An existing Islands options file always belongs to the player.
+        if (exists && (previousTemplate is null || !MatchesTemplate(path, previousTemplate))) return;
+
+        Directory.CreateDirectory(directory);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".dusmp.tmp";
+        try
+        {
+            File.WriteAllText(temp, template);
+            if (exists && (!File.Exists(path) || IsLink(path) || !MatchesTemplate(path, previousTemplate!))) return;
+            try { File.Move(temp, path, overwrite: exists); }
+            catch (IOException) when (!exists && File.Exists(path)) { }
+        }
+        finally { File.Delete(temp); }
+    }
+
+    private static bool MatchesTemplate(string path, string template) =>
+        File.ReadAllText(path).ReplaceLineEndings("\n") == template.ReplaceLineEndings("\n");
+
+    private static bool IsLink(string path) => Path.Exists(path)
+        && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
 }

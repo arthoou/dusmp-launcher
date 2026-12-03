@@ -97,8 +97,10 @@ public sealed class GameSettings
     /// <summary>Selected device preset. Null preserves pre-preset custom JVM settings.</summary>
     [JsonPropertyName("jvmPreset")] public string? JvmPreset { get; set; }
 
-    /// <summary>Max heap in MB. 0 means "let the launcher decide from installed RAM".</summary>
+    /// <summary>Maximum heap in MiB, or the latest calculated value in automatic mode.</summary>
     [JsonPropertyName("maxRamMb")] public int MaxRamMb { get; set; }
+
+    [JsonPropertyName("automaticRam")] public bool AutomaticRam { get; set; }
 
     [JsonPropertyName("minRamMb")] public int MinRamMb { get; set; } = 512;
 

@@ -1,5 +1,5 @@
 .device-panel { width: min(1000px, 94vw); }
-.device-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.device-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .device-choice {
   display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
   min-height: 115px; padding: 12px; text-align: start; color: #f7f7f5;
@@ -11,9 +11,7 @@
 }
 .device-choice:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 .device-choice:disabled { cursor: wait; opacity: .65; }
-.device-choice-tier { color: var(--muted); font-size: 12px; }
 .device-choice-title { font-size: 19px; font-weight: 700; letter-spacing: -.03em; }
-.device-choice-memory { color: var(--gold); font-size: 16px; font-weight: 650; }
 .device-choice-description { margin-top: 5px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .device-memory-hint { margin: 18px 0 0; }
 @media (max-width: 760px) {

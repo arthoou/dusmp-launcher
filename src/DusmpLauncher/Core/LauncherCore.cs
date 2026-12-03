@@ -672,9 +672,10 @@ public sealed class LauncherCore : ILauncherCore
                         .ConfigureAwait(false);
                 }
                 token.ThrowIfCancellationRequested();
+                StandardConfigs.ApplyDefaults(_editionPaths.Instance, _editionPaths.Edition, _config.Current.Game.JvmPreset == JvmPresets.LowEnd);
                 Stage(LauncherStage.Finishing);
                 await _modpack.CommitAsync(plan, token).ConfigureAwait(false);
-                foreach (var changed in plan.ToDownload.Where(file => PerformanceProfile.IsProfileFile(file.File.Path) || StandardConfigs.Owns(file.File.Path)))
+                foreach (var changed in plan.ToDownload.Where(file => PerformanceProfile.IsProfileFile(file.File.Path)))
                     _config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(_editionPaths.Instance) + "|" + changed.File.Path.Replace('\\', '/'));
                 _config.Current.InstalledModpackVersion = plan.Manifest.Version;
                 await _config.SaveAsync(token).ConfigureAwait(false);
@@ -808,8 +809,6 @@ public sealed class LauncherCore : ILauncherCore
         await _mutex.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (preset is not (JvmPresets.Low8Gb or JvmPresets.Standard or JvmPresets.Smooth))
-                throw new LauncherException("error.device.unknown", preset);
             JvmPresets.Apply(_config.Current.Game, preset);
             _config.Current.PerformanceProfileRevision = JvmPresets.ProfileRevision;
             _config.Current.PerformanceProfileGeneration++;
@@ -943,16 +942,6 @@ public sealed class LauncherCore : ILauncherCore
                 throw new LauncherException("error.game.running");
             await StopBackgroundWorkAsync().ConfigureAwait(false);
             await _optionalMods.SetEnabledAsync(modId, enabled, ct).ConfigureAwait(false);
-            // Choosing Distant Horizons means "set it up for me": the standard config replaces whatever is there.
-            if (enabled && StandardConfigs.IsDistantHorizonsMod(modId))
-            {
-                var root = Path.GetFullPath(CurrentGameDirectory());
-                var config = _config.Current;
-                StandardConfigs.Overwrite(root, StandardConfigs.DistantHorizonsPath,
-                    config.PlayMode != "external" || config.ExternalLauncherId is not ("modrinth" or "curseforge"));
-                (config.PerformanceProfileApplied ??= new Dictionary<string, int>())[StandardConfigs.Key(root, StandardConfigs.DistantHorizonsPath)] = StandardConfigs.Revision;
-                await _config.SaveAsync(ct).ConfigureAwait(false);
-            }
             RefreshOptionalModState();
             if (_manifest is not null) await PlanBackgroundWorkAsync(false, ct).ConfigureAwait(false);
         }
@@ -1904,21 +1893,20 @@ public sealed class LauncherCore : ILauncherCore
     {
         var config = _config.Current;
         var root = Path.GetFullPath(CurrentGameDirectory());
+        var lowEnd = config.Game.JvmPreset == JvmPresets.LowEnd;
+        StandardConfigs.ApplyDefaults(root, config.Edition, lowEnd);
+        if (!lowEnd) return;
+
         config.PerformanceProfileApplied ??= new Dictionary<string, int>();
         bool changed = false;
         string Key(string relative) => root + "|" + relative;
         var keepBackups = config.PlayMode != "external" || config.ExternalLauncherId is not ("modrinth" or "curseforge");
 
-        // The standard configs go to every profile, low end or not, so they come before the preset check.
-        StandardConfigs.ApplyDefaults(root,
-            relative => !config.PerformanceProfileApplied.TryGetValue(Key(relative), out var revision) || revision != StandardConfigs.Revision,
-            relative => { config.PerformanceProfileApplied[Key(relative)] = StandardConfigs.Revision; changed = true; },
-            keepBackups);
-        if (config.Game.JvmPreset == JvmPresets.Smooth) { if (changed) await _config.SaveAsync(ct).ConfigureAwait(false); return; }
         PerformanceProfile.Apply(root,
             relative => !config.PerformanceProfileApplied.TryGetValue(Key(relative), out var generation) || generation != config.PerformanceProfileGeneration,
             relative => { config.PerformanceProfileApplied[Key(relative)] = config.PerformanceProfileGeneration; changed = true; },
-            createBackup: config.PlayMode != "external" || config.ExternalLauncherId is not ("modrinth" or "curseforge"));
+            createBackup: keepBackups,
+            applyOptions: !StandardConfigs.IsIslands(config.Edition));
         if (changed) await _config.SaveAsync(ct).ConfigureAwait(false);
     }
 

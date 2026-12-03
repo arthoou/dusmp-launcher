@@ -166,33 +166,32 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   assert.equal(activeScreen(), 'error', 'A pending launcher update must prevent the main interface from opening');
   emit('screen', { screen: 'main', launcherUpdatePending: true, gameState: 'idle' });
   assert.equal(activeScreen(), 'loading', 'An automatic update restart remains on the loading screen');
-  assert.equal(table['onboarding.device.low8gb.name'], 'Básico 8 GB', 'The 8 GB system tier must be available');
-  assert.equal(table['onboarding.device.default.name'], 'Básico 16 GB', 'The 16 GB low tier must use its final display name');
-  assert.equal(table['onboarding.device.smooth.name'], 'Padrão 16 GB+', 'The standard tier must use its final display name');
+  assert.equal(table['onboarding.device.low-end.name'], 'PC de entrada');
+  assert.equal(table['onboarding.device.smooth.name'], 'Padrão');
 
   let deviceHostScreen = 'onboarding-device', deviceSettings = null;
   respond = (command, payload) => {
     if (command === 'goToScreen') deviceHostScreen = payload.screen;
     if (command === 'selectJvmPreset') {
       deviceSettings = { jvmPreset: payload.preset, minRamMb: payload.preset === 'smooth' ? 2048 : 1024,
-        maxRamMb: { low8gb: 4096, standard: 8192, smooth: 10240 }[payload.preset], extraJvmArgs: '' };
+        maxRamMb: 8192, automaticRam: true, extraJvmArgs: '' };
       deviceHostScreen = 'onboarding-play-mode';
       return deviceSettings;
     }
     if (command === 'getState') return { screen: deviceHostScreen, firstLaunch: true, jvmPreset: deviceSettings?.jvmPreset, gameState: 'idle' };
     return {};
   };
-  for (const preset of ['low8gb', 'default', 'smooth']) {
+  for (const preset of ['low-end', 'smooth']) {
     emit('screen', { screen: 'onboarding-device', firstLaunch: true, gameState: 'idle' });
     assert.equal(activeScreen(), 'onboarding-device', 'A device choice must be offered during first-run setup');
     elements.get('device-' + preset).fire('click');
     await settle();
-    assert(sent.some(x => x.command === 'selectJvmPreset' && x.payload.preset === (preset === 'default' ? 'standard' : preset)), `${preset} choice must reach the backend`);
+    assert(sent.some(x => x.command === 'selectJvmPreset' && x.payload.preset === preset), `${preset} choice must reach the backend`);
     assert.equal(activeScreen(), 'onboarding-play-mode', 'Device selection must follow the backend to the play mode step');
     elements.get('playmode-back').fire('click');
     await settle();
     assert.equal(activeScreen(), 'onboarding-device', 'Play mode Back must return to the device choice');
-    for (const other of ['low8gb', 'default', 'smooth']) {
+    for (const other of ['low-end', 'smooth']) {
       assert.equal(elements.get('device-' + other).attributes['aria-pressed'], String(other === preset), 'Only the saved preset must be selected');
       assert.equal(elements.get('device-' + other).disabled, false, 'All preset choices must be enabled after saving');
     }
@@ -443,12 +442,12 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   assert(sent.some(x => x.command === 'openLogsWindow'), 'The log button must open the log window');
 
   let savedGameSettings = null;
-  deviceSettings = { jvmPreset: 'smooth', minRamMb: 2048, maxRamMb: 10240, extraJvmArgs: '', downloadConcurrency: 6 };
+  deviceSettings = { jvmPreset: 'smooth', minRamMb: 2048, maxRamMb: 8192, automaticRam: true, extraJvmArgs: '', downloadConcurrency: 6 };
   respond = (command, payload) => {
     if (command === 'getSettings') return deviceSettings;
     if (command === 'selectJvmPreset') {
       deviceSettings = { ...deviceSettings, jvmPreset: payload.preset, minRamMb: 1024,
-        maxRamMb: { low8gb: 4096, standard: 8192 }[payload.preset] };
+        maxRamMb: 8192, automaticRam: true };
       return deviceSettings;
     }
     if (command === 'getState') return { screen: 'main', firstLaunch: false, jvmPreset: deviceSettings.jvmPreset, gameState: 'idle' };
@@ -458,26 +457,23 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   emit('screen', { screen: 'main', firstLaunch: false, jvmPreset: 'smooth', gameState: 'idle' });
   elements.get('btn-settings').fire('click');
   await settle();
-  assert.equal(elements.get('set-ram').value, 10240, 'Smooth heap must appear in the editable RAM control');
+  assert.equal(elements.get('set-ram').value, 8192, 'The automatic heap must appear in the editable RAM control');
   elements.get('settings-device-btn').fire('click');
   await settle();
   assert.equal(activeScreen(), 'onboarding-device', 'Settings must allow changing the device preset');
-  elements.get('device-default').fire('click');
+  elements.get('device-low-end').fire('click');
   await settle();
   assert.equal(activeScreen(), 'settings', 'Changing a preset in Settings must return to Settings');
-  assert.equal(elements.get('set-ram').value, 8192, 'The 16 GB low tier must start at 8 GB');
-  elements.get('settings-device-btn').fire('click');
-  await settle();
-  elements.get('device-low8gb').fire('click');
-  await settle();
-  assert.equal(activeScreen(), 'settings', 'The new low tier must also return to Settings');
-  assert.equal(elements.get('set-ram').value, 4096, 'The 8 GB system tier must start with 4 GB allocated');
-  assert.equal(elements.get('settings-device-value').textContent, 'Básico 8 GB', 'Settings must show the selected new tier');
-  elements.get('set-ram').value = 8192;
+  assert.equal(elements.get('set-ram').value, 8192, 'Both presets must start at the calculated heap');
+  assert.equal(elements.get('set-ram-auto').checked, true);
+  assert.equal(elements.get('settings-device-value').textContent, 'PC de entrada', 'Settings must show the selected tier');
+  elements.get('set-ram').value = 6144;
+  elements.get('set-ram').oninput();
   elements.get('btn-save-settings').fire('click');
   await settle();
-  assert.equal(savedGameSettings.jvmPreset, 'low8gb', 'Saving a RAM change must retain the selected preset');
-  assert.equal(savedGameSettings.maxRamMb, 8192, 'The player RAM override must be saved');
+  assert.equal(savedGameSettings.jvmPreset, 'low-end', 'Saving a RAM change must retain the selected preset');
+  assert.equal(savedGameSettings.maxRamMb, 6144, 'The player RAM override must be saved');
+  assert.equal(savedGameSettings.automaticRam, false, 'Moving the slider must switch to manual RAM');
   assert.equal(savedGameSettings.minRamMb, 1024, 'Saving must retain the preset initial heap');
 
   console.log('PASS: bootstrap, onboarding device choice, preset changes, adjustable RAM, backend errors, Play/Stop, account drawer, folder button and pack choice.');

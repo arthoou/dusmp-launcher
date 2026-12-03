@@ -113,7 +113,7 @@ public sealed class ModpackManager : IModpackManager
             // A write-once file was handed to the player on purpose; dropping it from
             // the manifest means the launcher stops managing it, not that the player's
             // edited config should be destroyed. It simply leaves the ledger at commit.
-            if (entry.WriteOnce || PerformanceProfile.IsProfileFile(entry.Path))
+            if (entry.WriteOnce || PerformanceProfile.IsProfileFile(entry.Path) || StandardConfigs.Owns(_paths.Edition, entry.Path))
             {
                 _trace?.Invoke($"modpack: releasing write-once file to the player: {entry.Path}");
                 continue;
@@ -160,6 +160,8 @@ public sealed class ModpackManager : IModpackManager
 
         async Task ClassifyAsync(ModFile file, string relative)
         {
+            if (StandardConfigs.Owns(_paths.Edition, relative)) return;
+
             string absolute;
             try
             {
