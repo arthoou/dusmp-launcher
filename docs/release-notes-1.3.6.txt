@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.6
+
+- Primeira versão para macOS (Mac Intel, macOS 14 ou mais novo): agora com ícone na barra de menus, início com o sistema e atualização automática.
+- Launchers externos instalados como aplicativos do Mac (Prism, PolyMC, MultiMC, Minecraft Launcher, Modrinth e CurseForge) passam a ser detectados.

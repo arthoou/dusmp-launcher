@@ -26,11 +26,37 @@ Require(settings.JvmPreset == JvmPresets.Low8Gb && settings.MinRamMb == 1024 && 
 Require(settings.ExtraJvmArgs == "-Dpack.setting=retained", "Low 8GB must preserve unrelated custom arguments.");
 Require(JvmPresets.BuildArguments(settings).Contains("-XX:+UseG1GC"), "Low 8GB must select G1.");
 JvmPresets.Apply(settings, JvmPresets.Default);
-Require(settings.JvmPreset == JvmPresets.Default && settings.MinRamMb == 1024 && settings.MaxRamMb == 6144,
-    "Default must initially use a 1 GB minimum and 6 GB maximum heap.");
+Require(settings.JvmPreset == JvmPresets.Default && settings.MinRamMb == 1024 && settings.MaxRamMb == 8192,
+    "Default must initially use a 1 GB minimum and 8 GB maximum heap.");
 Require(settings.ExtraJvmArgs == "-Dpack.setting=retained", "Selecting a preset must preserve the player's custom arguments.");
 var arguments = JvmPresets.BuildArguments(settings);
 Require(arguments.Contains("-XX:+UseG1GC") && !arguments.Contains("-XX:+UseZGC"), "Default must select only G1.");
+var relief = new GameSettings { JvmPreset = JvmPresets.Low8Gb, MinRamMb = 1024, MaxRamMb = 4096, ExtraJvmArgs = "-Dkeep=1" };
+Require(!JvmPresets.BuildArguments(relief).Any(x => x.Contains("CodeCache")), "Without a code-cache crash no code-cache flag may be passed.");
+relief.CodeCacheRelief = true;
+var reliefArgs = JvmPresets.BuildArguments(relief);
+Require(reliefArgs.Contains("-XX:ReservedCodeCacheSize=512m") && reliefArgs.Contains("-XX:NonNMethodCodeHeapSize=32m") && reliefArgs.Contains("-XX:+PrintCodeCache") && reliefArgs.Contains("-Dkeep=1"),
+    "The relief adds the segment flags and keeps custom arguments.");
+Require(relief.MaxRamMb == 4096, "The relief must not change the RAM.");
+relief.ExtraJvmArgs = "-XX:ReservedCodeCacheSize=300m";
+reliefArgs = JvmPresets.BuildArguments(relief);
+Require(reliefArgs.Count(x => x.Contains("ReservedCodeCacheSize")) == 1 && reliefArgs.Contains("-XX:ReservedCodeCacheSize=300m") && !reliefArgs.Contains("-XX:NonNMethodCodeHeapSize=32m"),
+    "A player's own code-cache setting must win, without duplicates.");
+var legacyRelief = new GameSettings { JvmPreset = null, CodeCacheRelief = true };
+Require(JvmPresets.BuildArguments(legacyRelief).Contains("-XX:ReservedCodeCacheSize=512m"), "Legacy setups get the relief too.");
+
+var former = new LauncherConfig { Game = new GameSettings { JvmPreset = JvmPresets.Default, MinRamMb = 1024, MaxRamMb = 6144 } };
+ConfigStore.Normalize(former);
+Require(former.Game.MaxRamMb == 8192, "A saved 16 GB low preset must move from 6 GB to 8 GB.");
+former.Game.MaxRamMb = 6144;
+ConfigStore.Normalize(former);
+Require(former.Game.MaxRamMb == 6144, "6 GB chosen by hand after the correction must be kept.");
+var custom = new LauncherConfig { Game = new GameSettings { JvmPreset = JvmPresets.Default, MinRamMb = 1024, MaxRamMb = 7168 } };
+ConfigStore.Normalize(custom);
+Require(custom.Game.MaxRamMb == 7168, "A heap the player adjusted must not be replaced.");
+var otherPreset = new LauncherConfig { Game = new GameSettings { JvmPreset = JvmPresets.Low8Gb, MinRamMb = 1024, MaxRamMb = 6144 } };
+ConfigStore.Normalize(otherPreset);
+Require(otherPreset.Game.MaxRamMb == 6144, "Only the 16 GB low preset is corrected.");
 settings.MaxRamMb = 7168;
 _ = JvmPresets.BuildArguments(settings);
 Require(settings.MaxRamMb == 7168, "Building launch arguments must not reset manually adjusted RAM.");
@@ -141,7 +167,7 @@ try
     foreach (var profile in new[]
     {
         (Preset: JvmPresets.Low8Gb, MinRamMb: 1024, MaxRamMb: 4096),
-        (Preset: JvmPresets.Default, MinRamMb: 1024, MaxRamMb: 6144),
+        (Preset: JvmPresets.Standard, MinRamMb: 2048, MaxRamMb: 8192),
         (Preset: JvmPresets.Smooth, MinRamMb: 2048, MaxRamMb: 10240),
     })
     {
@@ -179,7 +205,7 @@ try
     catch (LauncherException ex) when (ex.ErrorKey == "error.device.required") { upgradeBlocked = true; }
     Require(upgradeBlocked && core.State.Screen == BridgeProtocol.Screens.OnboardingDevice,
         "An upgraded installation must also ask once when it has no device selection.");
-    await core.SetJvmPresetAsync(JvmPresets.Default);
+    await core.SetJvmPresetAsync(JvmPresets.Standard);
     Require(!config.Current.FirstLaunch && core.State.Screen == BridgeProtocol.Screens.Main,
         "An upgrade device choice must return to the home screen without restarting account onboarding.");
 }

@@ -59,6 +59,25 @@ function validateFile(value, version, os, download = false) {
   }
 }
 
+// macOS ships as a zipped .app and has a manifest of its own (stable-macos.json), so the
+// Windows/Linux manifest that every installed launcher validates never changes shape.
+function validateMacArtifact(value, version) {
+  fields(value, ['os', 'arch', 'url', 'fileName', 'size', 'sha256'], [], 'Artifact');
+  requireThat(value.os === 'macos' && ['x64', 'arm64'].includes(value.arch), 'Unsupported artifact platform.');
+  requireThat(value.fileName === `DUSMP-Launcher-${version}-macos-${value.arch}.zip`, 'Unexpected macOS archive name.');
+  requireThat(Number.isSafeInteger(value.size) && value.size > 0 && value.size <= MAX_BYTES, 'Artifact size is invalid.');
+  requireThat(typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256), 'Artifact SHA-256 is invalid.');
+  const url = new URL(value.url);
+  requireThat(url.protocol === 'https:' && HOSTS.has(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash,
+    'Artifact URL must use an official HTTPS origin.');
+  requireThat(url.pathname === `/launcher/releases/macos/${version}/macos-${value.arch}/${value.fileName}`, 'Artifact URL does not match its version/platform/fileName.');
+  requireThat(value.url === url.href, 'Artifact URL must be canonical.');
+}
+
+function isMacPayload(payload) {
+  return Array.isArray(payload?.artifacts) && payload.artifacts.length > 0 && payload.artifacts.every(a => a && a.os === 'macos');
+}
+
 function validatePayload(payload) {
   fields(payload, ['schemaVersion', 'channel', 'version', 'minimumVersion', 'mandatory', 'publishedAt', 'notes', 'artifacts'], [], 'Release');
   requireThat(payload.schemaVersion === 1 && payload.channel === 'stable', 'Unsupported release schema/channel.');
@@ -67,6 +86,11 @@ function validatePayload(payload) {
   requireThat(typeof payload.publishedAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(payload.publishedAt) &&
     new Date(payload.publishedAt).toISOString() === payload.publishedAt, 'Publication timestamp must be canonical UTC ISO-8601.');
   requireThat(typeof payload.notes === 'string' && payload.notes.length <= 16000, 'Release notes are invalid.');
+  if (isMacPayload(payload)) {
+    requireThat(payload.artifacts.length <= 2 && new Set(payload.artifacts.map(a => a.arch)).size === payload.artifacts.length, 'macOS release artifacts are invalid.');
+    for (const artifact of payload.artifacts) validateMacArtifact(artifact, payload.version);
+    return payload;
+  }
   requireThat(Array.isArray(payload.artifacts) && payload.artifacts.length === 2, 'A release must contain Windows x64 and Linux x64.');
   for (const os of ['windows', 'linux']) {
     const artifacts = payload.artifacts.filter(a => a && a.os === os);

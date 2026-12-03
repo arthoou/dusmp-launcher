@@ -263,3 +263,26 @@ chave privada de produção. A confirmação do teste é feita por um processo d
 console; a aplicação real só confirma depois que sua interface envia `ready`.
 Instalações antigas anteriores a 1.3.0 precisam instalar esta primeira versão
 uma vez; o binário antigo não possui o verificador de assinatura nem o helper.
+
+## Segundo plano e bandeja
+
+`DusmpLauncher --background` roda o agente: ícone na bandeja mais o ciclo de
+atualização. A janela e o agente são processos separados, então fechar a janela
+não encerra o agente e nenhum dos dois depende do outro para se atualizar.
+
+- Início automático: `HKCU\...\Run` no Windows e `~/.config/autostart` no Linux,
+  gravados pelo instalador e reaplicados a cada abertura da janela.
+- Enquanto a janela está aberta ela é dona da instalação e faz as próprias
+  verificações, ao ficar pronta e a cada 30 minutos. Com ela fechada, o agente
+  segura `instance.lock` durante o ciclo e o solta se a janela pedir (`yield`).
+- O estado compartilhado fica em `updates/status.json` e o log em `logs/agent.log`.
+- "Launcher externo" aqui é o perfil do DUSMP dentro do Prism e similares. Os
+  programas desses launchers têm atualização própria e não são substituídos.
+- Linux precisa de `libayatana-appindicator3` ou `libappindicator3` para o ícone.
+  Sem isso, ou sem bandeja na sessão, o agente segue rodando e o gerenciamento
+  fica na seção Atualizações das configurações.
+
+## macOS
+
+O Mac tem manifesto e arquivos próprios: `stable-macos.json` e `macos/<versão>/macos-<arq>/DUSMP-Launcher-<versão>-macos-<arq>.zip`, no mesmo `data/launcher-releases/`. O `stable.json` de Windows e Linux não muda, porque os launchers instalados exigem exatamente os dois artefatos deles. Veja `docs/macos.md` para gerar e publicar.
+

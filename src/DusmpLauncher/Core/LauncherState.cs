@@ -86,4 +86,7 @@ public sealed record LauncherState
     public string? FatalErrorKey { get; init; }
     public string? FatalErrorDetail { get; init; }
     public bool LauncherUpdatePending { get; init; }
+
+    /// <summary>Message key when the last run died of a recognised memory failure.</summary>
+    public string? CrashDiagnosisKey { get; init; }
 }

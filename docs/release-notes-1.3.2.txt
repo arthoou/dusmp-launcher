@@ -1,0 +1,3 @@
+DUSMP Launcher 1.3.2
+
+Atualização da distribuição para Windows x64 e Linux x64, com manifesto assinado, atualização autenticada e verificação de integridade dos arquivos.

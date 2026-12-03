@@ -16,7 +16,7 @@ function options(argv) {
   const result = {command: argv[0] || 'help', version: null, minimumVersion: '1.2.0', mandatory: false, skipBuild: false,
     siteRoot: path.resolve(ROOT, '../DUSMP site'), outputDir: null, keyFile: process.env.DUSMP_RELEASE_KEY_FILE || DEFAULT_KEY,
     notes: 'Atualizações de distribuição e instalação segura do DUSMP Launcher.'};
-  const values = {'--version': 'version', '--minimum-version': 'minimumVersion', '--site-root': 'siteRoot', '--output-dir': 'outputDir', '--key-file': 'keyFile', '--notes-file': 'notesFile'};
+  const values = {'--version': 'version', '--minimum-version': 'minimumVersion', '--site-root': 'siteRoot', '--output-dir': 'outputDir', '--key-file': 'keyFile', '--notes-file': 'notesFile', '--zip': 'zip', '--arch': 'arch'};
   for (let i = 1; i < argv.length; i++) {
     const item = argv[i];
     if (item === '--mandatory') result.mandatory = true;
@@ -302,11 +302,24 @@ async function main(argv) {
     console.log('node packaging/release/release.cjs publish [--version X.Y.Z] [--minimum-version X.Y.Z] [--mandatory] [--notes-file PATH] [--site-root PATH] [--skip-build]');
     console.log('node packaging/release/release.cjs prepare --version X.Y.Z --output-dir PATH [--minimum-version X.Y.Z] [--mandatory] [--notes-file PATH] [--key-file PATH] [--skip-build]');
     console.log('node packaging/release/release.cjs verify|announce --version X.Y.Z [--site-root PATH]');
+    console.log('node packaging/release/release.cjs prepare-macos|publish-macos --version X.Y.Z --zip PATH [--arch x64|arm64] [--output-dir PATH | --site-root PATH] [--minimum-version X.Y.Z] [--mandatory] [--notes-file PATH] [--key-file PATH]');
     console.log('node packaging/release/release.cjs keygen [--key-file PATH]');
     return;
   }
   if (opts.command === 'keygen') return generateKey(opts.keyFile);
   contract.versionParts(opts.version);
+  if (opts.command === 'prepare-macos' || opts.command === 'publish-macos') {
+    requireThat(typeof opts.zip === 'string' && opts.zip.length > 0, '--zip is required.');
+    const directory = opts.command === 'publish-macos' ? releaseRoot(opts.siteRoot) : path.resolve(opts.outputDir || '');
+    requireThat(opts.command === 'publish-macos' || typeof opts.outputDir === 'string' && opts.outputDir.length > 0, '--output-dir is required for prepare-macos.');
+    const {releaseMacos} = require('./macos.cjs');
+    const lockDirectory = opts.command === 'publish-macos' ? directory : path.dirname(directory);
+    requireThat(fs.existsSync(lockDirectory), 'The parent of the output directory must exist.');
+    const {artifact} = await locked(lockDirectory, () => releaseMacos({zip: path.resolve(opts.zip), version: opts.version, arch: opts.arch || 'x64',
+      minimumVersion: opts.minimumVersion === '1.2.0' ? undefined : opts.minimumVersion, mandatory: opts.mandatory, notes: opts.notes, directory, privateKey: privateKey(opts.keyFile)}), '.macos.lock');
+    console.log(`Signed macOS release ${opts.version} (${opts.arch || 'x64'}, ${(artifact.size / 1048576).toFixed(1)} MB) written to ${directory}. Copy stable-macos.json and the macos/ folder into data/launcher-releases/ on the server. Windows/Linux releases were not touched.`);
+    return;
+  }
   if (opts.command === 'prepare') return prepare(opts);
   if (opts.command === 'publish') return publish(opts);
   if (opts.command === 'announce') {

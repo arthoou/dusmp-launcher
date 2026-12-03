@@ -17,7 +17,7 @@ public static class UpdateTransaction
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     public static async Task<string> PrepareAsync(string executablePath, string stagedPath, string envelopeJson,
-        string updateRoot, CancellationToken ct = default)
+        string updateRoot, CancellationToken ct = default, bool restartInBackground = false)
     {
         executablePath = ValidateTarget(executablePath);
         if (!SamePath(executablePath, Environment.ProcessPath ?? ""))
@@ -36,6 +36,7 @@ public static class UpdateTransaction
             UpdateRoot = updateRoot,
             Envelope = envelopeJson,
             Version = manifest.Version,
+            RestartInBackground = restartInBackground,
             Nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
             ParentId = Environment.ProcessId,
             ParentStart = ProcessStarted(Process.GetCurrentProcess()),
@@ -119,7 +120,9 @@ public static class UpdateTransaction
             // The new process must acquire the same instance lock at its entry point.
             instanceLock.Dispose();
             instanceReleased = true;
-            child = StartLauncher(plan.Target, "--confirm-launcher-update", Path.GetFullPath(planPath), plan.Nonce);
+            child = plan.RestartInBackground
+                ? StartLauncher(plan.Target, "--confirm-launcher-update", Path.GetFullPath(planPath), plan.Nonce, "--background")
+                : StartLauncher(plan.Target, "--confirm-launcher-update", Path.GetFullPath(planPath), plan.Nonce);
             plan.ChildId = child.Id;
             plan.ChildStart = ProcessStarted(child);
             await WritePlanAsync(planPath, plan, ct).ConfigureAwait(false);
@@ -374,7 +377,7 @@ public static class UpdateTransaction
     private static bool IsConfirmationInvocation(string target)
     {
         var args = Environment.GetCommandLineArgs();
-        if (args.Length != 4 || args[1] != "--confirm-launcher-update") return false;
+        if (args.Length is not (4 or 5) || args[1] != "--confirm-launcher-update" || (args.Length == 5 && args[4] != "--background")) return false;
         var plan = ReadPlan(args[2]);
         return plan.Phase == "installed" && SamePath(plan.Target, target) && FixedEqual(plan.Nonce, args[3]);
     }
@@ -446,6 +449,7 @@ public static class UpdateTransaction
     private sealed class Plan
     {
         public int Schema { get; set; } = 1;
+        public bool RestartInBackground { get; set; }
         public string Target { get; set; } = "";
         public string UpdateRoot { get; set; } = "";
         public string Envelope { get; set; } = "";

@@ -1,0 +1,8 @@
+DUSMP Launcher 1.3.4
+
+- O DUSMP agora pode iniciar com o sistema e ficar na bandeja, mantendo o launcher e os perfis externos atualizados em segundo plano. Dá para desligar em Configurações.
+- Nova seção Atualizações nas configurações, com versões, status e verificação manual.
+- Islands e Pre-DUSMP agora usam perfis separados nos launchers externos.
+- O preset Básico 16 GB passa a usar 8 GB de RAM, para evitar travamentos no Windows 11.
+- O launcher agora identifica crashes por falta de memória e explica cada caso, com opção de coletar os logs.
+- Logos dos launchers externos atualizados.

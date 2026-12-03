@@ -53,7 +53,12 @@ public sealed record GameExitInfo(
     bool Crashed,
     string? ErrorKey,
     string? ErrorDetail,
-    string? LogFilePath);
+    string? LogFilePath)
+{
+    /// <summary>Message key for a recognised memory failure, or null.</summary>
+    public string? DiagnosisKey { get; init; }
+    public IReadOnlyList<string> Evidence { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>
 /// Installs the mod loader and starts Minecraft. Everything runs against the
@@ -91,6 +96,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
     private readonly HttpClient _http;
     private readonly MinecraftLauncher _launcher;
     private readonly MinecraftPath _gamePath;
+    private DateTime _startedUtc;
     private readonly int _downloadConcurrency;
     private readonly JavaProvisioner _java;
 
@@ -359,7 +365,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
             FullScreen = settings.Fullscreen,
             GameLauncherName = LauncherBrand,
             GameLauncherVersion = LauncherVersion,
-            ExtraJvmArguments = ParseJvmArguments(settings),
+            ExtraJvmArguments = ParseJvmArguments(settings, JavaProvisioner.RequiredMajorVersion(version) == 21),
         };
 
         // --width/--height alongside fullscreen only confuses the game, so the
@@ -388,13 +394,17 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
         process.StartInfo.RedirectStandardOutput = true;
         process.StartInfo.RedirectStandardError = true;
         process.StartInfo.CreateNoWindow = true;
-        process.EnableRaisingEvents = true;
 
         process.OutputDataReceived += OnOutputDataReceived;
         process.ErrorDataReceived += OnErrorDataReceived;
         process.Exited += OnProcessExited;
 
         OpenLogFile(versionId);
+        _startedUtc = DateTime.UtcNow.AddSeconds(-2);
+        AppendLog($"[launcher] jvm: -Xms{settings.MinRamMb}m -Xmx{settings.MaxRamMb}m {string.Join(' ', JvmPresets.BuildArguments(settings, JavaProvisioner.RequiredMajorVersion(version) == 21))}", isError: false);
+
+        foreach (var repaired in ConfigRepair.RemoveEmptyJson(_gamePath.BasePath))
+            AppendLog($"[launcher] removed empty config {repaired}; the mod recreates it with defaults", isError: false);
 
         try
         {
@@ -413,6 +423,9 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
         _process = process;
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
+        // Arm exit notification only once the tracked process and its readers
+        // are ready. Process raises Exited even if it ended before this point.
+        process.EnableRaisingEvents = true;
 
         return process;
     }
@@ -711,11 +724,11 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
     /// Keeps quoted custom values together, then applies the selected preset's
     /// collector policy without overriding the adjustable memory controls.
     /// </summary>
-    private static IEnumerable<MArgument> ParseJvmArguments(GameSettings settings)
+    private static IEnumerable<MArgument> ParseJvmArguments(GameSettings settings, bool useLowMemoryTuning)
     {
         try
         {
-            return JvmPresets.BuildArguments(settings)
+            return JvmPresets.BuildArguments(settings, useLowMemoryTuning)
                 .Select(token => new MArgument(token))
                 .ToArray();
         }
@@ -766,12 +779,21 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
         CloseLogFile();
 
         var crashed = exitCode != 0;
+        var evidence = CrashDiagnosis.EvidenceFiles(_gamePath.BasePath, logPath, _startedUtc);
+
+        // Not Enough Crashes can leave a crash report behind a clean exit, so the
+        // exit code alone would miss it.
+        var hasReport = evidence.Any(x => !string.Equals(x, logPath, StringComparison.Ordinal));
         var info = new GameExitInfo(
             exitCode,
             crashed,
             crashed ? "error.game.crashed" : null,
             crashed ? $"exit code {exitCode.ToString(CultureInfo.InvariantCulture)}" : null,
-            logPath);
+            logPath)
+        {
+            Evidence = evidence,
+            DiagnosisKey = crashed || hasReport ? CrashDiagnosis.ClassifyFiles(evidence) : null,
+        };
 
         Exited?.Invoke(info);
         GameExited?.Invoke(info.ExitCode);

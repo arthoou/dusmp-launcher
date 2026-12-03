@@ -8,7 +8,8 @@
   let editions = [], currentEdition = null, switchingEdition = false;
   let authPromise = null, authCancelPromise = null, authGeneration = 0;
   let progressFrame = null, latestProgress = null, validationSequence = 0;
-  let settingsJvmPreset = null, settingsMinRamMb = 512;
+  let settingsJvmPreset = null, settingsMinRamMb = 512, wantsSettings = false;
+  let syncBusy = false;
   let installedMods = [], installedModSwitches = [], installedModsLoading = false, installedModsMutating = false;
   let installedModsReturn = 'main', installedModsError = '', installedModsRequest = 0;
   const $ = id => document.getElementById(id);
@@ -22,7 +23,7 @@
     return new Promise((resolve, reject) => {
       const id = String(++nextId);
       // Sign-in and installation commands can remain open while the user works.
-      const timer = setTimeout(() => { if (pending.delete(id)) reject(Object.assign(Error(t('error.bridge.timeout')), { key: 'error.bridge.timeout' })); }, ['loginMicrosoft', 'startGame', 'repairInstallation', 'resetInstallation', 'selectEdition', 'importMods'].includes(command) ? 960000 : 120000);
+      const timer = setTimeout(() => { if (pending.delete(id)) reject(Object.assign(Error(t('error.bridge.timeout')), { key: 'error.bridge.timeout' })); }, ['loginMicrosoft', 'startGame', 'repairInstallation', 'resetInstallation', 'selectEdition', 'importMods', 'syncNow', 'finishOnboarding'].includes(command) ? 960000 : 120000);
       pending.set(id, { resolve, reject, timer });
       window.external.sendMessage(JSON.stringify({ id, command, payload }));
     });
@@ -32,14 +33,45 @@
     document.querySelectorAll('[data-i18n-placeholder]').forEach(e => e.placeholder = t(e.dataset.i18nPlaceholder));
     document.querySelectorAll('[data-i18n-aria-label]').forEach(e => e.setAttribute('aria-label', t(e.dataset.i18nAriaLabel)));
     document.querySelectorAll('[data-i18n-alt]').forEach(e => e.alt = t(e.dataset.i18nAlt));
+    document.querySelectorAll('[data-i18n-title]').forEach(e => e.title = t(e.dataset.i18nTitle));
     document.title = t('app.windowTitle');
     if (uiScreen === 'installed-mods') renderInstalledMods();
+  }
+  // Hours played in the corner of the home screen: one row per edition and the total.
+  const formatPlayTime = seconds => {
+    const minutes = Math.floor((Number(seconds) || 0) / 60), h = Math.floor(minutes / 60), m = minutes % 60;
+    return h >= 10 ? t('playtime.hours', { h }) : h > 0 ? t('playtime.hoursMinutes', { h, m }) : t('playtime.minutes', { m });
+  };
+  let lastPlayTime = null;
+  // Only the edition of the current profile is shown: Islands, or Pre-DUSMP, never both.
+  function renderPlayTime(p = lastPlayTime) {
+    if (!p) return;
+    lastPlayTime = p;
+    const key = state.edition === 'islands' ? 'islands' : state.edition === 'pre-dusmp' ? 'preDusmp' : null;
+    for (const id of ['pt-edition-label', 'pt-edition']) { const el = $(id); if (el) el.hidden = !key; }
+    if (key) {
+      text('pt-edition-label', t(key === 'islands' ? 'playtime.islands' : 'playtime.preDusmp'));
+      text('pt-edition', formatPlayTime(p[key]));
+    }
+    text('pt-total', formatPlayTime(p.total));
+  }
+  let playTimeTimer = null;
+  async function refreshPlayTime() {
+    try { renderPlayTime(await send('getPlayTime')); } catch (e) { /* the next pass tries again */ }
+    clearTimeout(playTimeTimer);
+    // The agent writes the count as the game runs, so the corner follows along while it is in view.
+    playTimeTimer = setTimeout(() => { if (uiScreen === 'main') refreshPlayTime(); else playTimeTimer = null; }, 30000);
   }
   function screen(name) {
     if (name === 'main' && state.launcherUpdatePending) name = state.fatalErrorKey ? 'error' : 'loading';
     if (name === uiScreen && document.querySelector('.screen.is-active')) return;
     uiScreen = name;
+    if (name === 'onboarding-optional-mods') {
+      $('mods-back').hidden = !editingSettings && !state.firstLaunch && state.screen === name;
+      text('mods-continue', t(!state.firstLaunch || editingSettings ? 'common.done' : 'onboarding.optionalMods.action'));
+    }
     document.querySelectorAll('.screen').forEach(e => e.classList.toggle('is-active', e.dataset.screen === name));
+    if (name === 'main') refreshPlayTime();
     // Arriving at the account step always offers the choice again. Leaving it
     // with the offline name form open meant coming back showed that form on its
     // own: the Microsoft button was not on screen to be pressed, so the player
@@ -48,6 +80,12 @@
     if (name === 'onboarding-edition') loadEditions();
     if (name === 'onboarding-account' && !authActive) showAccountChoices();
     if (name === 'onboarding-external-launcher') loadExternalLaunchers();
+    if (name === 'onboarding-launchers') loadLauncherChoices();
+    if (name === 'onboarding-play-mode') {
+      const edition = editions.find(x => x.id === state.edition);
+      text('playmode-subtitle', state.firstLaunch || !edition ? '' : t('onboarding.playMode.forEdition', { edition: edition.name || edition.id }));
+      $('playmode-back').hidden = !editingSettings && !state.firstLaunch;
+    }
     if (name === 'onboarding-language') renderLanguages($('language-search').value);
     if (name === 'onboarding-country') renderCountries($('country-search').value);
     if (name === 'onboarding-device') renderDevicePreset();
@@ -63,6 +101,7 @@
       renderLanguages($('language-search').value); renderCountries($('country-search').value); renderState(state);
     }
     if (name === 'deviceCode') showDevice(payload);
+    if (name === 'openSettings') { if (state.screen === 'main') openSettings().catch(showError); else wantsSettings = true; }
     if (name === 'notice') toast(payload.key && table[payload.key] ? t(payload.key) : payload.message || t('error.unknown'));
     if (name === 'gameState') text('play-sub', payload.message || '');
   }
@@ -73,9 +112,12 @@
   }
   function setImage(id, url) { const img = $(id); const safe = safeUrl(url); if (img && img.getAttribute('src') !== safe) { img.onerror = () => { img.onerror = null; img.src = 'app://launcher/assets/icon.png'; }; img.src = safe; } }
   // Display names for the launchers DUSMP can hand sign-in to.
-  const externalNames = { prism: 'Prism Launcher', official: 'Minecraft Launcher' };
+  const externalNames = { modrinth: 'Modrinth App', curseforge: 'CurseForge', prism: 'Prism Launcher', official: 'Minecraft Launcher', multimc: 'MultiMC', polymc: 'PolyMC' };
   function renderState(s) {
     const oldScreen = state.screen, wasReady = state.readyToPlay; state = s || state;
+    renderPlayTime();
+    if (uiScreen === 'onboarding-optional-mods')
+      $('mods-back').hidden = !editingSettings && !state.firstLaunch && state.screen === 'onboarding-optional-mods';
     text('error-message', state.fatalErrorKey ? (table[state.fatalErrorKey] ? t(state.fatalErrorKey) : t('error.unknown')) : '');
     text('error-detail', state.fatalErrorDetail || '');
     if (state.launcherUpdatePending && state.screen === 'main') screen('main');
@@ -86,7 +128,7 @@
     text('main-username', external ? (externalNames[state.externalLauncherId] || t('main.account.external')) : (state.profile?.username || ''));
     text('main-account-kind', external ? t('main.account.external')
       : t(state.profile?.type === 'microsoft' ? 'main.account.microsoft' : 'main.account.offline'));
-    setPlayerHead(external ? 'app://launcher/assets/launchers/' + (state.externalLauncherId || 'generic') + '.svg' : null);
+    setPlayerHead(external ? 'app://launcher/assets/launchers/' + (state.externalLauncherId || 'generic') + (['modrinth', 'official', 'sklauncher', 'tlauncher', 'gdlauncher'].includes(state.externalLauncherId) ? '.png' : '.svg') : null);
     onceChanged('edition', state.edition, () => { currentEdition = state.edition ?? currentEdition; loadEditions(); });
     // The drawer is built from the stored account list, which only changes when
     // somebody signs in, is removed, or is switched to.
@@ -113,7 +155,13 @@
     if (state.optionalMods) onceChanged('mods', state.optionalMods, renderMods);
     $('maintenance-banner').hidden = !state.status?.maintenance;
     text('maintenance-text', localized(state.status?.message));
+    $('crash-note').hidden = !state.crashDiagnosisKey;
+    text('crash-note-text', state.crashDiagnosisKey ? t(state.crashDiagnosisKey) + (state.crashDiagnosisKey === 'crash.codeCache' ? ' ' + t('crash.codeCache.relief') : '') : '');
+    if (wantsSettings && state.screen === 'main') { wantsSettings = false; openSettings().catch(showError); }
     const running = ['preparing', 'launching', 'running'].includes(state.gameState);
+    $('btn-sync').disabled = syncBusy || running || !state.readyToPlay;
+    $('btn-sync').title = t(syncBusy ? 'main.syncing' : 'main.sync');
+    $('btn-optional-mods').disabled = running;
     const live = !external && (state.gameState === 'running' || state.gameState === 'launching');
     const play = $('btn-play');
     play.dataset.action = live ? 'stop' : 'play';
@@ -427,11 +475,11 @@
     $('device-back').hidden = !editingSettings && !state.firstLaunch;
     for (const id of ['low8gb', 'default', 'smooth']) {
       const button = $('device-' + id);
-      button.classList.toggle('is-selected', preset === id);
-      button.setAttribute('aria-pressed', String(preset === id));
+      button.classList.toggle('is-selected', preset === (id === 'default' ? 'standard' : id));
+      button.setAttribute('aria-pressed', String(preset === (id === 'default' ? 'standard' : id)));
     }
-    text('settings-device-value', ['low8gb', 'default', 'smooth'].includes(preset)
-      ? t('onboarding.device.' + preset + '.name') : t('settings.devicePreset.unselected'));
+    text('settings-device-value', ['low8gb', 'standard', 'smooth'].includes(preset)
+      ? t('onboarding.device.' + (preset === 'standard' ? 'default' : preset) + '.name') : t('settings.devicePreset.unselected'));
   }
   async function selectDevicePreset(preset) {
     return choose(async () => {
@@ -538,7 +586,7 @@
       // A <label> makes the whole row the hit area: the switch alone is a 42px
       // target in a 60px row, which is what made it feel misaligned rather than
       // any actual offset.
-      const row = document.createElement('label'); row.className = 'mod-row';
+      const row = document.createElement('label'); row.className = 'mod-row ' + (m.enabled ? 'is-enabled' : 'is-disabled');
       const description = localized(o.description);
       row.innerHTML = `<img class="mod-icon" src="${escapeHtml(safeUrl(o.icon, MOD_ICON_FALLBACK))}" alt="" loading="lazy">`
         + `<span class="mod-body">`
@@ -550,7 +598,11 @@
         + `</span>`;
       row.querySelector('.mod-icon').onerror = e => { e.target.onerror = null; e.target.src = MOD_ICON_FALLBACK; };
       const sw = document.createElement('input'); sw.type = 'checkbox'; sw.className = 'switch'; sw.checked = !!m.enabled; sw.setAttribute('aria-label', t('common.enabled', { name: o.name || o.id }));
-      sw.onchange = async () => { sw.disabled = true; try { await send('toggleOptionalMod', { id: o.id, enabled: sw.checked }); renderTotals(); } catch (e) { sw.checked = !sw.checked; showError(e); } finally { sw.disabled = false; } };
+      const status = document.createElement('span'); status.className = 'mod-state';
+      const paint = () => { row.classList.toggle('is-enabled', sw.checked); row.classList.toggle('is-disabled', !sw.checked); status.textContent = t(sw.checked ? 'installedMods.enabled' : 'installedMods.disabled'); };
+      paint();
+      sw.onchange = async () => { sw.disabled = true; paint(); try { await send('toggleOptionalMod', { id: o.id, enabled: sw.checked }); renderTotals(); } catch (e) { sw.checked = !sw.checked; paint(); showError(e); } finally { sw.disabled = false; } };
+      row.querySelector('.mod-body').append(status);
       row.append(sw); $('mods-list').append(row);
     }
     $('mods-empty').hidden = mods.length > 0; renderTotals();
@@ -592,12 +644,40 @@
     }
     $('news-empty').hidden = list.length > 0; $('news-section').hidden = list.length === 0;
   }
+  // First run: one question per edition, because each can be played differently.
+  let launcherChoices = {}, askedPerEdition = false;
+  async function loadLauncherChoices() {
+    try {
+      const [editionData, launchers] = await Promise.all([send('getEditions'), send('getExternalLaunchers')]);
+      const available = (editionData?.editions || []).filter(x => x.available);
+      const options = [{ id: 'dusmp', name: 'DUSMP Launcher', iconUrl: 'app://launcher/assets/icon.png' }, ...(launchers || []).filter(x => x.canManage && x.detected)];
+      launcherChoices = Object.fromEntries(available.map(x => [x.id, launcherChoices[x.id] && options.some(o => o.id === launcherChoices[x.id]) ? launcherChoices[x.id] : 'dusmp']));
+      const rows = available.map(edition => {
+        const row = document.createElement('section'); row.className = 'edition-launcher-row';
+        const title = document.createElement('h2'); title.textContent = edition.name || edition.id;
+        const chips = document.createElement('div'); chips.className = 'launcher-chips'; chips.setAttribute('role', 'radiogroup'); chips.setAttribute('aria-label', edition.name || edition.id);
+        const paint = () => chips.querySelectorAll('button').forEach(b => { const on = b.dataset.launcher === launcherChoices[edition.id]; b.classList.toggle('is-selected', on); b.setAttribute('aria-checked', String(on)); });
+        for (const option of options) {
+          const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'launcher-chip'; chip.dataset.launcher = option.id; chip.setAttribute('role', 'radio');
+          const icon = document.createElement('img'); icon.alt = ''; icon.width = 22; icon.height = 22; icon.src = safeUrl(option.iconUrl);
+          const label = document.createElement('span'); label.textContent = option.name;
+          chip.append(icon, label);
+          chip.onclick = () => { launcherChoices[edition.id] = option.id; paint(); };
+          chips.append(chip);
+        }
+        row.append(title, chips); paint();
+        return row;
+      });
+      $('edition-launchers').replaceChildren(...rows);
+    } catch (e) { showError(e); }
+  }
+
   async function loadExternalLaunchers() {
     if (externalLoading) return;
     externalLoading = true;
     try {
       const list = await send('getExternalLaunchers'); $('launcher-list').replaceChildren();
-      for (const item of list.sort((a, b) => Number(b.canManage) - Number(a.canManage) || Number(b.detected) - Number(a.detected))) {
+      for (const item of list) {
         const card = document.createElement('article'); card.className = 'launcher-card';
         card.innerHTML = `<img class="launcher-mark" src="${escapeHtml(safeUrl(item.iconUrl))}" alt="" width="44" height="44"><div class="launcher-card-body"><h2>${escapeHtml(item.name)}</h2><p>${escapeHtml(t(item.detected ? 'onboarding.external.detected' : 'onboarding.external.notDetected'))}${item.installationKind ? ' · ' + escapeHtml(item.installationKind) : ''}</p><details><summary>${escapeHtml(t('onboarding.external.details'))}</summary><small>${escapeHtml(item.root || '')}</small></details></div><button type="button" data-select-launcher class="btn ${item.detected ? 'btn-primary' : 'btn-ghost'}" ${item.canManage ? '' : 'disabled'}>${escapeHtml(t(!item.canManage ? 'onboarding.external.unavailable' : item.detected ? 'onboarding.external.select' : 'onboarding.external.chooseFolder'))}</button>`;
         card.querySelector('img').onerror = e => { e.target.onerror = null; e.target.src = 'app://launcher/assets/launchers/generic.svg'; };
@@ -606,7 +686,7 @@
           if (!result?.selected) return;
           await refreshState(); screen(editingSettings ? 'settings' : state.screen);
         });
-        card.querySelector('[data-select-launcher]').onclick = () => selectLauncher(!item.detected);
+        card.querySelector('[data-select-launcher]').onclick = () => selectLauncher(['modrinth', 'curseforge'].includes(item.id) || !item.detected);
         if (item.canManage && item.detected) {
           const folder = document.createElement('button'); folder.type = 'button'; folder.className = 'btn btn-ghost btn-small';
           folder.textContent = t('onboarding.external.chooseFolder'); folder.onclick = () => selectLauncher(true);
@@ -628,7 +708,7 @@
     return /^(https:\/\/|(?:app:\/\/launcher|http:\/\/localhost)\/assets\/|data:image\/(?:png|svg\+xml);base64,)/.test(x || '') ? x : fallback;
   }
   function toast(msg) { const e = document.createElement('div'); e.className = 'toast'; e.textContent = msg; $('toasts').append(e); setTimeout(() => e.remove(), 6000); }
-  function showError(e) { if (['error.auth.cancelled', 'error.cancelled'].includes(e?.key)) return; toast(e?.key && table[e.key] ? t(e.key) : e?.message || t('error.unknown')); }
+  function showError(e) { if (['error.auth.cancelled', 'error.cancelled'].includes(e?.key)) return; toast(e?.key === 'error.modpack.configConflict' && e?.message ? e.message : e?.key && table[e.key] ? t(e.key) : e?.message || t('error.unknown')); }
   function showAuthError(message, detail) {
     $('auth-error').hidden = false;
     text('auth-error-text', message);
@@ -782,10 +862,17 @@
     screen(target);
   }
   bind('playmode-dusmp', async () => { await send('setPlayMode', { mode: 'dusmp' }); await refreshState(); screen(state.screen); });
-  bind('playmode-external', async () => { if (!editingSettings) { await send('setPlayMode', { mode: 'external' }); await refreshState(); } screen('onboarding-external-launcher'); });
+  bind('playmode-external', async () => { if (!editingSettings) { await send('setPlayMode', { mode: 'external' }); await refreshState(); } screen(editingSettings ? 'onboarding-external-launcher' : state.screen); });
   bind('playmode-back', () => goBack('onboarding-device'));
+  bind('launchers-back', () => goBack('onboarding-device'));
+  bind('launchers-continue', async () => {
+    const choices = Object.entries(launcherChoices).map(([edition, id]) => id === 'dusmp' ? { edition, mode: 'dusmp' } : { edition, mode: 'external', launcherId: id });
+    await send('setEditionLaunchers', { choices });
+    askedPerEdition = true;
+    await refreshState(); screen(state.screen);
+  });
   bind('device-low8gb', () => selectDevicePreset('low8gb'));
-  bind('device-default', () => selectDevicePreset('default'));
+  bind('device-default', () => selectDevicePreset('standard'));
   bind('device-smooth', () => selectDevicePreset('smooth'));
   bind('device-back', () => goBack('onboarding-language'));
   bind('external-back', () => goBack('onboarding-play-mode'));
@@ -800,6 +887,14 @@
   bind('btn-device-fallback', async () => { if (authCancelPromise) return; await cancelMicrosoftLogin(); await loginMicrosoft({ useDeviceCode: true }); });
   bind('btn-cancel-device', () => cancelMicrosoftLogin());
   bind('mods-continue', async () => { if (editingSettings) return screen('settings'); await send('finishOnboarding'); await refreshState(); });
+  bind('btn-optional-mods', () => { editingSettings = false; screen('onboarding-optional-mods'); });
+  bind('btn-sync', async () => {
+    if (syncBusy) return;
+    syncBusy = true; renderState(state);
+    try { const result = await send('syncNow'); await refreshState(); if (result?.completed) toast(t('main.syncComplete')); }
+    catch (e) { showError(e); }
+    finally { syncBusy = false; renderState(state); }
+  });
   bind('btn-play', async () => {
     const play = $('btn-play');
     if (play.dataset.action === 'stop') {
@@ -810,7 +905,86 @@
     }
     await send('startGame');
   });
-  bind('btn-settings', async () => { fillSettings(await send('getSettings')); editingSettings = true; renderState(state); screen('settings'); });
+  async function openSettings() { fillSettings(await send('getSettings')); selectSettingsTab('general'); editingSettings = true; renderState(state); screen('settings'); refreshUpdates();
+    updatePoll ??= setInterval(() => { if (document.querySelector('.screen.is-active')?.dataset.screen === 'settings') refreshUpdates(); }, 1500); }
+  let updatePoll = null;
+  bind('btn-settings', openSettings);
+
+  let updateBusy = false;
+  function renderUpdates(overview) {
+    if (!overview) return;
+    // macOS builds and dev runs have no background updater to manage.
+    $('updates-section').hidden = overview.supported === false;
+    for (const id of ['system-section', 'discord-section']) $(id).hidden = overview.supported === false;
+    const status = overview.status || {};
+    const stateText = item => t('updates.state.' + (item.state || 'upToDate'));
+    const row = (name, item) => {
+      const li = document.createElement('li');
+      li.className = 'update-row is-' + (item.state || 'upToDate');
+      const title = document.createElement('span'); title.className = 'update-name'; title.textContent = name;
+      const versions = document.createElement('span'); versions.className = 'update-versions'; versions.dir = 'ltr';
+      versions.textContent = (item.installedVersion || '—') + ' → ' + (item.latestVersion || '—');
+      const pill = document.createElement('span'); pill.className = 'update-state'; pill.textContent = stateText(item);
+      li.append(title, versions, pill);
+      return li;
+    };
+    const list = [row('DUSMP Launcher', { ...status.launcher, installedVersion: overview.launcherVersion })];
+    for (const item of status.externals || []) list.push(row(item.name, item));
+    if (!(status.externals || []).length) {
+      const li = document.createElement('li'); li.className = 'update-row update-none'; li.textContent = t('updates.noExternal'); list.push(li);
+    }
+    $('update-list').replaceChildren(...list);
+    const working = ['checking', 'updating', 'restarting'].includes(status.phase);
+    $('update-progress').hidden = !working;
+    $('update-progress').classList.toggle('is-indeterminate', working && status.percent == null);
+    $('update-progress-fill').style.width = status.percent == null ? '' : status.percent + '%';
+    const error = status.errorKey || status.launcher?.errorKey || (status.externals || []).map(x => x.errorKey).find(Boolean);
+    $('update-error').hidden = !error;
+    text('update-error', error ? t(error) : '');
+    text('update-last-check', status.lastCheck ? new Date(status.lastCheck).toLocaleString(document.documentElement.lang) : t('updates.never'));
+    $('btn-check-updates').disabled = updateBusy || working;
+    $('btn-install-launcher').hidden = status.launcher?.state !== 'available';
+    $('set-start-with-system').checked = !!overview.startWithSystem;
+    $('set-keep-background').checked = !!overview.keepInBackground;
+    $('set-tray-mode').value = overview.trayIcon || 'auto';
+    $('set-discord').checked = overview.discordPresence !== false;
+    $('update-no-tray').hidden = !overview.agentRunning || status.trayAvailable !== false;
+  }
+  async function refreshUpdates() { try { renderUpdates(await send('getUpdateOverview')); } catch (e) { /* the next tick tries again */ } }
+  bind('btn-check-updates', async () => {
+    updateBusy = true; $('btn-check-updates').disabled = true;
+    try { renderUpdates(await send('checkUpdatesNow')); } catch (e) { showError(e); } finally { updateBusy = false; refreshUpdates(); }
+  });
+  bind('btn-install-launcher', async () => { try { await send('installLauncherUpdate'); } catch (e) { showError(e); } });
+  const saveBackgroundOptions = async () => {
+    try { renderUpdates(await send('setBackgroundOptions', { startWithSystem: $('set-start-with-system').checked, keepInBackground: $('set-keep-background').checked, trayIcon: $('set-tray-mode').value, discordPresence: $('set-discord').checked })); }
+    catch (e) { showError(e); }
+  };
+  bind('set-start-with-system', saveBackgroundOptions);
+  bind('set-keep-background', saveBackgroundOptions);
+  $('set-tray-mode').addEventListener('change', () => saveBackgroundOptions());
+  bind('set-discord', saveBackgroundOptions);
+  // Settings tabs: one panel at a time, arrow keys move between them.
+  const settingsTabs = [...document.querySelectorAll('.settings-tab')];
+  function selectSettingsTab(name, focus) {
+    for (const tab of settingsTabs) {
+      const on = tab.dataset.tab === name;
+      tab.setAttribute('aria-selected', String(on)); tab.tabIndex = on ? 0 : -1;
+      if (on && focus) tab.focus();
+    }
+    document.querySelectorAll('.settings-panel').forEach(p => { p.hidden = p.dataset.tab !== name; });
+    const scroller = document.querySelector('.settings-scroll');
+    if (scroller) scroller.scrollTop = 0;
+  }
+  settingsTabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectSettingsTab(tab.dataset.tab));
+    tab.addEventListener('keydown', e => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); selectSettingsTab(settingsTabs[e.key === 'Home' ? 0 : settingsTabs.length - 1].dataset.tab, true); }
+      else if (step) { e.preventDefault(); selectSettingsTab(settingsTabs[(i + step + settingsTabs.length) % settingsTabs.length].dataset.tab, true); }
+    });
+  });
+  window.selectSettingsTab = selectSettingsTab;
   // Reachable from the error screen too, so a broken start never traps the
   // player on a screen with no way to change language or account.
   bind('btn-error-settings', async () => { fillSettings(await send('getSettings')); editingSettings = true; renderState(state); screen('settings'); });
@@ -824,6 +998,9 @@
   bind('main-player', () => state.playMode === 'external' ? $('btn-settings').click() : (accounts.length > 1 ? toggleDrawerFromChip() : send('openSkinWindow')));
   bind('btn-accounts', () => (drawerOpen ? closeDrawer() : openDrawer()));
   bind('btn-folder', () => send('openInstanceFolder'));
+  bind('btn-logs', () => send('openLogsWindow'));
+  bind('btn-crash-collect', async () => { await send('collectCrashLogs'); toast(t('crash.collected')); });
+  bind('btn-crash-dismiss', async () => { await send('dismissCrashDiagnosis'); await refreshState(); });
   bind('btn-installed-mods', () => { installedModsReturn = uiScreen === 'settings' ? 'settings' : 'main'; screen('installed-mods'); });
   bind('installed-mods-back', () => screen(installedModsReturn === 'settings' ? 'settings' : state.screen || 'main'));
   bind('installed-mods-upload', importInstalledMods);
@@ -891,8 +1068,8 @@
   });
   bind('btn-open-folder', () => send('openInstanceFolder'));
   bind('btn-retry', async () => { editingSettings = false; await send('retryStartup'); }); bind('btn-error-close', () => send('windowClose'));
-  bind('language-back', () => screen('settings')); bind('account-back', async () => { await cancelMicrosoftLogin(); await goBack('onboarding-play-mode'); });
-  bind('country-back', () => goBack(state.playMode === 'external' ? 'onboarding-external-launcher' : 'onboarding-account'));
+  bind('language-back', () => screen('settings')); bind('account-back', async () => { await cancelMicrosoftLogin(); await goBack(askedPerEdition ? 'onboarding-launchers' : 'onboarding-play-mode'); });
+  bind('country-back', () => goBack(state.playMode === 'external' ? (askedPerEdition ? 'onboarding-launchers' : 'onboarding-external-launcher') : 'onboarding-account'));
   bind('mods-back', () => goBack('onboarding-country'));
   $('language-search').oninput = e => renderLanguages(e.target.value); $('country-search').oninput = e => renderCountries(e.target.value);
   $('set-concurrency').oninput = e => $('set-concurrency-value').value = e.target.value;

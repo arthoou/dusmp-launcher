@@ -1,0 +1,6 @@
+DUSMP Launcher 1.3.8
+
+- Discord Rich Presence corrigido: se o Discord fosse fechado ou reiniciado, o launcher continuava "conectado" a uma conexão morta e nunca mais mostrava nada. Agora ele percebe e reconecta sozinho (testado com o Discord via Flatpak no Linux).
+- O Discord agora só mostra "Idling" com a janela do launcher em primeiro plano, e o servidor (Islands 1.21.1 ou Público 1.21.11) durante o jogo. Na bandeja ou em segundo plano, nada aparece.
+- O ícone da bandeja só aparece para quem joga por um launcher externo (Prism, Modrinth...). Quem usa o próprio DUSMP Launcher não vê o ícone. Dá para mudar em Configurações > Sistema (Automático, Sempre ou Nunca).
+- Configurações separadas em abas: Geral, Jogo, Sistema e Avançado. Nova opção para ligar ou desligar o Discord Rich Presence.

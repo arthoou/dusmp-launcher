@@ -108,6 +108,15 @@ if [[ -e "$install_dir" && ! -d "$install_dir" ]]; then echo 'The application in
 
 # .NET FileShare.None on Linux uses the same flock lock. Keep this descriptor
 # open throughout installation so a running launcher or its updater excludes us.
+# The background agent runs from the install folder and comes back at the end.
+# It can hold the lock below during an update, so it has to go first.
+if command -v pkill >/dev/null 2>&1; then
+  pkill -f -- "^$install_dir/DusmpLauncher --background" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    pgrep -f -- "^$install_dir/DusmpLauncher --background" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+fi
 mkdir -p -- "$data_dir/updates"
 exec 9>>"$runtime_lock"
 if ! flock -n 9; then echo 'Close DUSMP Launcher and wait for its update to finish before installing.' >&2; exit 1; fi
@@ -178,6 +187,28 @@ if [[ -n "$desktop_path" ]]; then
   else
     echo 'Could not access the desktop folder; open DUSMP Launcher from the application menu.' >&2
   fi
+fi
+# Start with the session unless the player already turned that off.
+if ! grep -Eq '"startWithSystem"[[:space:]]*:[[:space:]]*false' "$data_dir/config.json" 2>/dev/null; then
+  autostart_dir="$config_root/autostart"
+  check_path "$autostart_dir"
+  if mkdir -p -- "$autostart_dir" && cat > "$autostart_dir/.dusmp-launcher.$$" <<AUTOSTART && mv -f -- "$autostart_dir/.dusmp-launcher.$$" "$autostart_dir/dusmp-launcher.desktop"; then
+[Desktop Entry]
+Type=Application
+Name=DUSMP Launcher
+Exec="$desktop_exec" --background
+Icon=$desktop_icon
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-KDE-autostart-after=panel
+AUTOSTART
+    echo 'DUSMP will start in the background when you sign in. You can turn this off in Settings.'
+  else
+    echo 'Could not enable start with the system; the launcher will try again when opened.' >&2
+  fi
+fi
+if ! grep -Eq '"keepInBackground"[[:space:]]*:[[:space:]]*false' "$data_dir/config.json" 2>/dev/null; then
+  nohup "$install_dir/DusmpLauncher" --background >/dev/null 2>&1 &
 fi
 echo "DUSMP Launcher $version installed. Open it from the desktop or application menu."
 echo "Player accounts, settings and Minecraft data remain in $data_dir."

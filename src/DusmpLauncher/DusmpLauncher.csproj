@@ -8,20 +8,22 @@
     <Nullable>enable</Nullable>
     <AssemblyName>DusmpLauncher</AssemblyName>
     <RootNamespace>DusmpLauncher</RootNamespace>
-    <Version>1.3.1</Version>
+    <Version>1.3.13</Version>
+    <PhotinoVersion Condition="'$(PhotinoVersion)' == ''">4.0.16</PhotinoVersion>
     <ApplicationIcon>UI/assets/app.ico</ApplicationIcon>
     <InvariantGlobalization>false</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- The Windows app uses the GUI subsystem; Linux keeps its console entry point. -->
     <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
-    <RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>
+    <RuntimeIdentifiers>linux-x64;win-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Photino.NET" Version="4.0.16" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.20" />
+    <PackageReference Include="Photino.NET" Version="$(PhotinoVersion)" />
     <PackageReference Include="CmlLib.Core" Version="4.0.6" />
     <PackageReference Include="CmlLib.Core.Auth.Microsoft" Version="3.3.1" />
     <PackageReference Include="CmlLib.Core.Installer.NeoForge" Version="4.0.1" />
@@ -41,6 +43,18 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>LauncherUpdates</_Parameter1>
     </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>MacUpdate</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>DiscordPresence</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>StandardConfigs</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>PlayTime</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>
@@ -48,6 +62,8 @@
     <EmbeddedResource Include="UI/**/*" WithCulture="false" />
     <EmbeddedResource Include="Localization/Languages/*.json" WithCulture="false" />
     <EmbeddedResource Include="Network/Fixtures/*.json" />
+    <EmbeddedResource Include="Resources/UpdateNotifier/*.jar" />
+    <EmbeddedResource Include="Resources/DistantHorizons.toml" LogicalName="DusmpLauncher.Resources.DistantHorizons.toml" />
   </ItemGroup>
 
 </Project>

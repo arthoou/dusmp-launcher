@@ -10,6 +10,9 @@ namespace DusmpLauncher.Updates;
 public interface ILauncherUpdateService
 {
     Task<bool> CheckAsync(IProgress<ProgressSnapshot> progress, CancellationToken ct);
+
+    /// <summary>False once a release has said that this version may not keep running.</summary>
+    bool CanContinue => true;
 }
 
 public sealed class LauncherUpdateException : Exception
@@ -28,9 +31,19 @@ public sealed class LauncherUpdateService : ILauncherUpdateService, IDisposable
     private readonly string _version;
     private readonly string? _testKey;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private const string ManifestPath = "/launcher/releases/stable.json";
+    private static string ManifestPath => ReleaseManifest.ManifestPath;
     public bool CanContinue { get; private set; } = true;
     public event Action? ExitRequested;
+
+    /// <summary>Raised just before the helper starts, while anything holding the executable can still let go.</summary>
+    public event Action? HandoffStarting;
+
+    /// <summary>Marks the update as started from the background, so the new version comes back without a window.</summary>
+    public bool RestartInBackground { get; init; }
+
+    /// <summary>The newest signed release, without downloading it.</summary>
+    public async Task<string> PeekLatestVersionAsync(CancellationToken ct) =>
+        ReleaseManifest.Verify(await FetchManifestAsync(ct).ConfigureAwait(false), _testKey).Version;
 
     public LauncherUpdateService(IConfigStore config, string updateRoot, string executable, string version,
         HttpMessageHandler? handler = null, string? publicKeyForTests = null)
@@ -128,8 +141,19 @@ public sealed class LauncherUpdateService : ILauncherUpdateService, IDisposable
                 if (!result.Success) throw new LauncherUpdateException("error.launcher.updateDownload");
                 progress.Report(new() { Stage = LauncherStage.VerifyingLauncher, CurrentFile = release.Version });
                 await ReleaseManifest.VerifyFileAsync(target, artifact, ct).ConfigureAwait(false);
-                var plan = await UpdateTransaction.PrepareAsync(_executable, target, envelope, _root, ct).ConfigureAwait(false);
+                if (ReleaseManifest.Os == "macos")
+                {
+                    // The signed archive's hash was checked above; now check what is inside it.
+                    var stage = MacBundleUpdate.Extract(target, Path.GetDirectoryName(MacBundleUpdate.BundleOf(_executable)!)!, release.Version, artifact.Arch);
+                    progress.Report(new() { Stage = LauncherStage.InstallingLauncher, CurrentFile = release.Version });
+                    HandoffStarting?.Invoke();
+                    MacBundleUpdate.StartHelper(_executable, stage, release.Version, _root, RestartInBackground);
+                    ExitRequested?.Invoke();
+                    return true;
+                }
+                var plan = await UpdateTransaction.PrepareAsync(_executable, target, envelope, _root, ct, RestartInBackground).ConfigureAwait(false);
                 progress.Report(new() { Stage = LauncherStage.InstallingLauncher, CurrentFile = release.Version });
+                HandoffStarting?.Invoke();
                 UpdateTransaction.StartHelper(plan);
                 ExitRequested?.Invoke();
                 return true;
@@ -183,6 +207,7 @@ public sealed class LauncherUpdateService : ILauncherUpdateService, IDisposable
 
     private static bool CanUpdateInPlace(string path)
     {
+        if (ReleaseManifest.Os == "macos") return MacBundleUpdate.CanReplace(path);
         if (Environment.GetEnvironmentVariable("APPIMAGE") is { Length: > 0 }) return false;
         UpdateTransaction.ValidateTarget(path);
         var probe = Path.Combine(Path.GetDirectoryName(path)!, ".dusmp-write-" + Guid.NewGuid().ToString("N"));

@@ -51,6 +51,10 @@ public sealed class LauncherCore : ILauncherCore
     private IGameLauncher _game;
     private readonly ConnectivityChecker _connectivity;
     private readonly ILauncherUpdateService? _launcherUpdates;
+    private IReadOnlyList<string> _crashEvidence = Array.Empty<string>();
+    private Background.BackgroundIntegration? _background;
+    private Background.UpdateStatusStore? _updateStatus;
+    private Background.UpdateCoordinator? _updateCoordinator;
     private bool _launcherUpdateBlocked;
     private readonly Action? _ensureShortcuts;
 
@@ -59,7 +63,7 @@ public sealed class LauncherCore : ILauncherCore
     private readonly ModrinthMetadataResolver? _modMetadata;
     private readonly MinecraftAppearance? _appearance;
     private readonly Accounts.AccountStore _accounts;
-    private readonly ExternalLauncherManager _externalLaunchers;
+    private ExternalLauncherManager _externalLaunchers;
 
     /// <summary>Serialises multi-step operations that must not interleave.</summary>
     private readonly SemaphoreSlim _mutex = new(1, 1);
@@ -78,6 +82,12 @@ public sealed class LauncherCore : ILauncherCore
     /// <summary>The background modpack download, so Play can wait on it instead of restarting it.</summary>
     private Task<DownloadResult>? _backgroundDownload;
     private CancellationTokenSource? _backgroundCts;
+    private readonly object _exitRefreshLock = new();
+    private Task<bool>? _exitRefresh;
+    private int _stopRequested;
+    private int _manualSyncAfterOptional;
+    private readonly object _launchCancellationLock = new();
+    private CancellationTokenSource? _launchCancellation;
 
 
     public LauncherCore(
@@ -132,13 +142,20 @@ public sealed class LauncherCore : ILauncherCore
 
         _downloads.StatsChanged += OnDownloadStats;
         _game.GameExited += OnGameExited;
+        _game.Exited += OnGameDiagnosed;
     }
 
     public LauncherState State { get { lock (_stateLock) return _state; } }
 
     public GameSettings CurrentSettings => _config.Current.Game;
 
-    public IReadOnlyList<ExternalLauncherInfo> GetExternalLaunchers() => _externalLaunchers.Detect();
+    public IReadOnlyList<ExternalLauncherInfo> GetExternalLaunchers()
+    {
+        var order = new[] { "modrinth", "curseforge", "prism", "multimc", "polymc" };
+        var detected = _externalLaunchers.Detect();
+        return order.Select(id => detected.FirstOrDefault(item => item.Id == id))
+            .Where(item => item is not null).ToArray()!;
+    }
 
     public async Task SetPlayModeAsync(string mode, CancellationToken ct = default)
     {
@@ -148,7 +165,9 @@ public sealed class LauncherCore : ILauncherCore
         {
             if (State.GameState != GameRunState.Idle) throw new LauncherException("error.game.running");
             _config.Current.PlayMode = mode;
+            RememberEditionLauncher();
             await _config.SaveAsync(ct).ConfigureAwait(false);
+            _background?.Apply(_config.Current);
             // Only the built-in path needs an account of our own: in external mode the
             // host launcher owns the session, so DUSMP never asks for one.
             Mutate(s => s with
@@ -156,34 +175,98 @@ public sealed class LauncherCore : ILauncherCore
                 PlayMode = mode,
                 InstancePath = CurrentGameDirectory(),
                 Screen = mode == "external"
-                    ? BridgeProtocol.Screens.OnboardingExternalLauncher
+                    ? _manifest is null && _editions.Count > 0 ? BridgeProtocol.Screens.OnboardingEdition : BridgeProtocol.Screens.OnboardingExternalLauncher
                     : !_config.Current.FirstLaunch && _session is not null ? BridgeProtocol.Screens.Main : BridgeProtocol.Screens.OnboardingAccount,
             });
         }
         finally { _installGate.Release(); }
     }
 
+    /// <summary>The first-run answer to which launcher plays each edition.</summary>
+    public async Task SetEditionLaunchersAsync(IReadOnlyList<EditionLauncherAnswer> answers, CancellationToken ct = default)
+    {
+        foreach (var answer in answers)
+        {
+            if (answer.Mode is not ("dusmp" or "external")) throw new LauncherException("error.external.invalidMode", answer.Mode);
+            if (answer.Mode == "external" && answer.LauncherId is not ("official" or "modrinth" or "curseforge") && !ExternalLauncherDiscovery.MmcFamily.Contains(answer.LauncherId ?? ""))
+                throw new LauncherException("error.external.adapterUnavailable", answer.LauncherId);
+        }
+
+        await _installGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (State.GameState != GameRunState.Idle) throw new LauncherException("error.game.running");
+            foreach (var answer in answers)
+                _config.Current.EditionLaunchers[answer.Edition.ToLowerInvariant()] = new EditionLauncherChoice
+                {
+                    PlayMode = answer.Mode, ExternalLauncherId = answer.Mode == "external" ? answer.LauncherId : null,
+                };
+
+            // Only editions played here need a Minecraft account of DUSMP's own.
+            var needsAccount = answers.Any(x => x.Mode == "dusmp");
+            _config.Current.PlayMode = needsAccount ? "dusmp" : "external";
+            ApplyEditionLauncher(_config.Current.Edition);
+            await _config.SaveAsync(ct).ConfigureAwait(false);
+            _background?.Apply(_config.Current);
+            Mutate(s => s with
+            {
+                PlayMode = _config.Current.PlayMode,
+                ExternalLauncherId = _config.Current.ExternalLauncherId,
+                Screen = needsAccount ? BridgeProtocol.Screens.OnboardingAccount : BridgeProtocol.Screens.OnboardingCountry,
+            });
+        }
+        finally { _installGate.Release(); }
+    }
+
+    private void RememberEditionLauncher()
+    {
+        var config = _config.Current;
+        if (string.IsNullOrWhiteSpace(config.Edition)) return;
+        config.EditionLaunchers[config.Edition.ToLowerInvariant()] = new EditionLauncherChoice
+        {
+            PlayMode = config.PlayMode, ExternalLauncherId = config.ExternalLauncherId, ExternalInstancePath = config.ExternalInstancePath,
+        };
+    }
+
+    private void ApplyEditionLauncher(string? edition)
+    {
+        var config = _config.Current;
+        if (string.IsNullOrWhiteSpace(edition) || !config.EditionLaunchers.TryGetValue(edition.ToLowerInvariant(), out var choice)) return;
+        config.PlayMode = choice.PlayMode;
+        config.ExternalLauncherId = choice.ExternalLauncherId;
+        config.ExternalInstancePath = choice.ExternalInstancePath;
+    }
+
+    private static bool NeedsEditionLauncherChoice(LauncherConfig config) =>
+        !string.IsNullOrWhiteSpace(config.Edition) && !config.EditionLaunchers.ContainsKey(config.Edition.ToLowerInvariant());
+
     public async Task SelectExternalLauncherAsync(string id, string? root, CancellationToken ct = default)
     {
         // Every launcher DUSMP has an adapter for: the MultiMC family, which
         // takes a real instance, and the official launcher, which takes a
         // profile pointed at a game directory.
-        if (id != "official" && !ExternalLauncherDiscovery.MmcFamily.Contains(id))
+        if (id is not ("official" or "modrinth" or "curseforge") && !ExternalLauncherDiscovery.MmcFamily.Contains(id))
             throw new LauncherException("error.external.adapterUnavailable", id);
         await _installGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (State.GameState != GameRunState.Idle) throw new LauncherException("error.game.running");
             if (_manifest is null) throw new LauncherException("error.manifest.invalid", "Cannot prepare an external instance before the modpack manifest is loaded.");
-            var installation = id == "official"
-                ? await _externalLaunchers.CreateOrSelectOfficialAsync(root, _manifest, ct).ConfigureAwait(false)
-                : await _externalLaunchers.CreateOrSelectMmcAsync(id, root, _manifest, ct).ConfigureAwait(false);
+            var installation = id is "modrinth" or "curseforge"
+                ? await _externalLaunchers.SelectExistingProfileAsync(id, root ?? "", _manifest, ct).ConfigureAwait(false)
+                : id == "official"
+                ? await _externalLaunchers.CreateOrSelectOfficialAsync(root, _manifest, ct, EditionProfileName()).ConfigureAwait(false)
+                : await _externalLaunchers.CreateOrSelectMmcAsync(id, root, _manifest, ct, EditionProfileName()).ConfigureAwait(false);
             _config.Current.PlayMode = "external";
             _config.Current.ExternalLauncherId = id;
             _config.Current.ExternalInstancePath = installation.InstancePath;
+            RememberEditionLauncher();
             await _config.SaveAsync(ct).ConfigureAwait(false);
+            _background?.Apply(_config.Current);
+            var firstRunNext = string.IsNullOrWhiteSpace(_config.Current.Country) ? BridgeProtocol.Screens.OnboardingCountry
+                : _remoteOptionalMods.Count > 0 ? BridgeProtocol.Screens.OnboardingOptionalMods : BridgeProtocol.Screens.Main;
             Mutate(s => s with { PlayMode = "external", ExternalLauncherId = id, InstancePath = CurrentGameDirectory(),
-                Screen = _config.Current.FirstLaunch ? BridgeProtocol.Screens.OnboardingCountry : BridgeProtocol.Screens.Main });
+                Screen = _config.Current.FirstLaunch ? firstRunNext : BridgeProtocol.Screens.Main });
         }
         finally { _installGate.Release(); }
     }
@@ -279,12 +362,23 @@ public sealed class LauncherCore : ILauncherCore
         {
             _launcherUpdateBlocked = true;
             Mutate(s => s with { LauncherUpdatePending = true });
-            if (await _launcherUpdates.CheckAsync(new InlineProgress(OnUpdateProgress), ct).ConfigureAwait(false)) return;
+            try
+            {
+                if (await _launcherUpdates.CheckAsync(new InlineProgress(OnUpdateProgress), ct).ConfigureAwait(false)) return;
+            }
+            catch (LauncherUpdateException ex) when (OperatingSystem.IsMacOS() && _launcherUpdates.CanContinue && IsLocalUpdateProblem(ex.ErrorKey))
+            {
+                // A Mac app can sit where it cannot change itself (Downloads, a read-only disk). That must
+                // not lock the player out of a launcher that works; the reason is shown and play goes on.
+                Console.Error.WriteLine($"launcher update skipped: {ex.ErrorKey}");
+                Notify(_languages.Translate(ex.ErrorKey));
+            }
             _launcherUpdateBlocked = false;
             Mutate(s => s with { LauncherUpdatePending = false });
         }
 
         if (!config.FirstLaunch) EnsureShortcuts();
+        _background?.Apply(config);
 
         // 2. Connectivity, kept separate from "the API is down" so the message is honest.
         Stage(LauncherStage.CheckingConnection);
@@ -339,10 +433,10 @@ public sealed class LauncherCore : ILauncherCore
             Mutate(st => st with
             {
                 Screen = config.FirstLaunch
-                    ? !string.IsNullOrWhiteSpace(config.Language) && !JvmPresets.IsKnown(config.Game.JvmPreset)
+                    ? !string.IsNullOrWhiteSpace(config.Language) && (config.PerformanceProfileRevision < JvmPresets.ProfileRevision || !JvmPresets.IsKnown(config.Game.JvmPreset))
                         ? BridgeProtocol.Screens.OnboardingDevice
                         : BridgeProtocol.Screens.OnboardingLanguage
-                    : !JvmPresets.IsKnown(config.Game.JvmPreset)
+                    : (config.PerformanceProfileRevision < JvmPresets.ProfileRevision || !JvmPresets.IsKnown(config.Game.JvmPreset))
                         ? BridgeProtocol.Screens.OnboardingDevice
                         : BridgeProtocol.Screens.OnboardingEdition,
                 ReadyToPlay = false,
@@ -412,6 +506,8 @@ public sealed class LauncherCore : ILauncherCore
         // slow or unreachable Modrinth never delays onboarding.
         if (online) _ = EnrichOptionalModsAsync(_manifest!);
 
+        await EnsureExternalProfileForEditionAsync(ct).ConfigureAwait(false);
+
         // 7. Verify what is on disk against the manifest.
         Stage(LauncherStage.VerifyingInstallation);
         var choices = _optionalMods.CurrentChoices(_remoteOptionalMods);
@@ -427,7 +523,10 @@ public sealed class LauncherCore : ILauncherCore
             // A first launch that has already answered the edition step is past
             // the language step, and sending it back there would make the setup
             // start over every time a pack is chosen.
-            Screen = !JvmPresets.IsKnown(config.Game.JvmPreset) ? BridgeProtocol.Screens.OnboardingDevice
+            Screen = (config.PerformanceProfileRevision < JvmPresets.ProfileRevision || !JvmPresets.IsKnown(config.Game.JvmPreset)) ? BridgeProtocol.Screens.OnboardingDevice
+                : !config.FirstLaunch && NeedsEditionLauncherChoice(config) ? BridgeProtocol.Screens.OnboardingPlayMode
+                : config.PlayMode == "external" && string.IsNullOrWhiteSpace(config.ExternalLauncherId) ? BridgeProtocol.Screens.OnboardingExternalLauncher
+                : !config.FirstLaunch && HasUnseenOptionalMods() ? BridgeProtocol.Screens.OnboardingOptionalMods
                 : !config.FirstLaunch ? BridgeProtocol.Screens.Main
                 : string.IsNullOrWhiteSpace(config.Edition) ? BridgeProtocol.Screens.OnboardingLanguage
                 : _remoteOptionalMods.Count > 0 ? BridgeProtocol.Screens.OnboardingOptionalMods
@@ -575,6 +674,8 @@ public sealed class LauncherCore : ILauncherCore
                 token.ThrowIfCancellationRequested();
                 Stage(LauncherStage.Finishing);
                 await _modpack.CommitAsync(plan, token).ConfigureAwait(false);
+                foreach (var changed in plan.ToDownload.Where(file => PerformanceProfile.IsProfileFile(file.File.Path) || StandardConfigs.Owns(file.File.Path)))
+                    _config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(_editionPaths.Instance) + "|" + changed.File.Path.Replace('\\', '/'));
                 _config.Current.InstalledModpackVersion = plan.Manifest.Version;
                 await _config.SaveAsync(token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
@@ -707,16 +808,21 @@ public sealed class LauncherCore : ILauncherCore
         await _mutex.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (preset is not (JvmPresets.Low8Gb or JvmPresets.Standard or JvmPresets.Smooth))
+                throw new LauncherException("error.device.unknown", preset);
             JvmPresets.Apply(_config.Current.Game, preset);
+            _config.Current.PerformanceProfileRevision = JvmPresets.ProfileRevision;
+            _config.Current.PerformanceProfileGeneration++;
             await _config.SaveAsync(ct).ConfigureAwait(false);
             Mutate(s => s with
             {
                 JvmPreset = _config.Current.Game.JvmPreset,
                 Screen = s.Screen == BridgeProtocol.Screens.OnboardingDevice
                     ? _config.Current.FirstLaunch
-                        ? BridgeProtocol.Screens.OnboardingPlayMode
+                        ? _editions.Count(x => !string.IsNullOrWhiteSpace(x.Version)) > 1 ? BridgeProtocol.Screens.OnboardingLaunchers : BridgeProtocol.Screens.OnboardingPlayMode
                         : _editions.Count > 0 && string.IsNullOrWhiteSpace(_config.Current.Edition)
                             ? BridgeProtocol.Screens.OnboardingEdition
+                            : HasUnseenOptionalMods() ? BridgeProtocol.Screens.OnboardingOptionalMods
                             : BridgeProtocol.Screens.Main
                     : s.Screen,
             });
@@ -808,7 +914,7 @@ public sealed class LauncherCore : ILauncherCore
         {
             Profile = session.Profile,
             Screen = s.Screen == BridgeProtocol.Screens.OnboardingAccount
-                ? BridgeProtocol.Screens.OnboardingCountry
+                ? !_config.Current.FirstLaunch && !string.IsNullOrWhiteSpace(_config.Current.Country) ? BridgeProtocol.Screens.Main : BridgeProtocol.Screens.OnboardingCountry
                 : s.Screen,
         });
     }
@@ -837,6 +943,16 @@ public sealed class LauncherCore : ILauncherCore
                 throw new LauncherException("error.game.running");
             await StopBackgroundWorkAsync().ConfigureAwait(false);
             await _optionalMods.SetEnabledAsync(modId, enabled, ct).ConfigureAwait(false);
+            // Choosing Distant Horizons means "set it up for me": the standard config replaces whatever is there.
+            if (enabled && StandardConfigs.IsDistantHorizonsMod(modId))
+            {
+                var root = Path.GetFullPath(CurrentGameDirectory());
+                var config = _config.Current;
+                StandardConfigs.Overwrite(root, StandardConfigs.DistantHorizonsPath,
+                    config.PlayMode != "external" || config.ExternalLauncherId is not ("modrinth" or "curseforge"));
+                (config.PerformanceProfileApplied ??= new Dictionary<string, int>())[StandardConfigs.Key(root, StandardConfigs.DistantHorizonsPath)] = StandardConfigs.Revision;
+                await _config.SaveAsync(ct).ConfigureAwait(false);
+            }
             RefreshOptionalModState();
             if (_manifest is not null) await PlanBackgroundWorkAsync(false, ct).ConfigureAwait(false);
         }
@@ -862,6 +978,8 @@ public sealed class LauncherCore : ILauncherCore
         {
             _mutex.Release();
         }
+        if (Interlocked.Exchange(ref _manualSyncAfterOptional, 0) != 0)
+            await SyncNowAsync(ct).ConfigureAwait(false);
     }
 
     private void EnsureShortcuts()
@@ -883,13 +1001,19 @@ public sealed class LauncherCore : ILauncherCore
         if (_manifest is null)
             throw new LauncherException("error.manifest.invalid", "No manifest loaded.");
 
+        Task<bool>? exitRefresh;
+        lock (_exitRefreshLock) exitRefresh = _exitRefresh is { IsCompleted: false } ? _exitRefresh : null;
+        var refreshedOnExit = exitRefresh is not null && await exitRefresh.WaitAsync(ct).ConfigureAwait(false);
         await _installGate.WaitAsync(ct).ConfigureAwait(false);
         if (_state.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running)
         {
             _installGate.Release();
             return;
         }
+        Interlocked.Exchange(ref _stopRequested, 0);
         Mutate(s => s with { GameState = GameRunState.Preparing });
+        using var launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lock (_launchCancellationLock) _launchCancellation = launchCancellation;
 
         try
         {
@@ -901,6 +1025,15 @@ public sealed class LauncherCore : ILauncherCore
                     throw new LauncherException(_state.FatalErrorKey ?? "error.download.failed", _state.FatalErrorDetail);
             }
 
+            if (!refreshedOnExit)
+                await RefreshManifestAsync(ct).ConfigureAwait(false);
+
+            if (!_config.Current.FirstLaunch && HasUnseenOptionalMods())
+            {
+                Mutate(s => s with { GameState = GameRunState.Idle, Screen = BridgeProtocol.Screens.OnboardingOptionalMods });
+                return;
+            }
+
             // Re-verify: cheap thanks to the ledger, and the only way to catch a
             // file that changed since startup.
             var choices = _optionalMods.CurrentChoices(_remoteOptionalMods);
@@ -908,7 +1041,8 @@ public sealed class LauncherCore : ILauncherCore
                 .BuildPlanAsync(_manifest, choices, force: false, ReportProgress(), ct)
                 .ConfigureAwait(false);
 
-            if (!plan.IsComplete || _config.Current.PlayMode != "external" && _preparedVersionId is null)
+            if (!plan.IsComplete || _config.Current.PlayMode != "external" && _preparedVersionId is null ||
+                !string.Equals(_config.Current.InstalledModpackVersion, _manifest.Version, StringComparison.Ordinal))
             {
                 StartBackgroundWork(plan, ct);
                 var result = await _backgroundDownload!.ConfigureAwait(false);
@@ -925,13 +1059,17 @@ public sealed class LauncherCore : ILauncherCore
             if (_config.Current.PlayMode == "external")
             {
                 var hostId = _config.Current.ExternalLauncherId;
-                if (hostId is null || (hostId != "official" && !ExternalLauncherDiscovery.MmcFamily.Contains(hostId))
+                if (hostId is null || (hostId is not ("official" or "modrinth" or "curseforge") && !ExternalLauncherDiscovery.MmcFamily.Contains(hostId))
                     || string.IsNullOrWhiteSpace(_config.Current.ExternalInstancePath))
                     throw new LauncherException("error.external.notConfigured", "Select a supported external launcher first.");
                 var installations = await _externalLaunchers.GetInstallationsAsync(ct).ConfigureAwait(false);
                 var instance = installations.FirstOrDefault(x => x.Managed && x.Launcher == hostId && Path.GetFullPath(x.InstancePath).Equals(Path.GetFullPath(_config.Current.ExternalInstancePath), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
                 if (instance is null) throw new LauncherException("error.external.registrationMissing", _config.Current.ExternalInstancePath);
-                await _externalLaunchers.SyncManagedFilesAsync(instance, _manifest, choices, ct).ConfigureAwait(false);
+                var updatedProfiles = await _externalLaunchers.SyncManagedFilesAsync(instance, _manifest, choices, ct).ConfigureAwait(false);
+                foreach (var relative in updatedProfiles)
+                    _config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(CurrentGameDirectory()) + "|" + relative);
+                await UpdateNotifierInstaller.InstallAsync(CurrentGameDirectory(), _manifest, _config.Current.Edition, ct).ConfigureAwait(false);
+                await ApplyPerformanceProfileAsync(ct).ConfigureAwait(false);
 
                 if (hostId == "official")
                 {
@@ -948,6 +1086,10 @@ public sealed class LauncherCore : ILauncherCore
                     await _externalLaunchers.WriteOfficialProfileAsync(instance, hostVersion, ct).ConfigureAwait(false);
                     await _externalLaunchers.LaunchOfficialAsync(instance, ct).ConfigureAwait(false);
                 }
+                else if (hostId is "modrinth" or "curseforge")
+                {
+                    await _externalLaunchers.OpenExistingLauncherAsync(instance, ct).ConfigureAwait(false);
+                }
                 else
                 {
                     await _externalLaunchers.LaunchMmcAsync(instance, ct).ConfigureAwait(false);
@@ -961,6 +1103,7 @@ public sealed class LauncherCore : ILauncherCore
                 return;
             }
 
+            await ApplyPerformanceProfileAsync(ct).ConfigureAwait(false);
             var session = _session ?? await RestoreSessionAsync(ct).ConfigureAwait(false);
             var versionId = _preparedVersionId ?? await _game.EnsureLoaderInstalledAsync(_manifest, ReportProgress(), ct).ConfigureAwait(false);
 
@@ -969,16 +1112,23 @@ public sealed class LauncherCore : ILauncherCore
             // build every mod accepts instead, and say so.
             versionId = await EnsureLoaderSatisfiesModsAsync(versionId, ct).ConfigureAwait(false);
 
-            await _game.LaunchAsync(versionId, session, _config.Current.Game, ct).ConfigureAwait(false);
-
             Mutate(s => s with { GameState = GameRunState.Running });
+            await _game.LaunchAsync(versionId, session, _config.Current.Game, launchCancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Volatile.Read(ref _stopRequested) != 0 && !ct.IsCancellationRequested)
+        {
+            Mutate(s => s with { GameState = GameRunState.Idle });
         }
         catch
         {
             Mutate(s => s with { GameState = GameRunState.Idle });
             throw;
         }
-        finally { _installGate.Release(); }
+        finally
+        {
+            lock (_launchCancellationLock) _launchCancellation = null;
+            _installGate.Release();
+        }
     }
 
     /// <summary>
@@ -1076,10 +1226,219 @@ public sealed class LauncherCore : ILauncherCore
 
     public async Task StopGameAsync(CancellationToken ct = default)
     {
-        await _game.StopAsync(ct).ConfigureAwait(false);
-        // OnGameExited normally moves the state, but a process that was already
-        // gone raises nothing, so settle it here too.
-        Mutate(s => s with { GameState = GameRunState.Idle });
+        Interlocked.Exchange(ref _stopRequested, 1);
+        lock (_launchCancellationLock) _launchCancellation?.Cancel();
+        await _installGate.WaitAsync(ct).ConfigureAwait(false);
+        try { await _game.StopAsync(ct).ConfigureAwait(false); }
+        finally { _installGate.Release(); }
+    }
+
+    public async Task<bool> SyncNowAsync(CancellationToken ct = default)
+    {
+        RequireLauncherUpdateReady();
+        RequireDevicePresetForSetup();
+        await _installGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (State.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running)
+                throw new LauncherException("error.game.running");
+            if (MinecraftProcesses.IsRunning())
+                throw new LauncherException("error.game.running", "Close Minecraft before syncing.");
+            if (_backgroundDownload is { } running && !(await running.WaitAsync(ct).ConfigureAwait(false)).Success)
+                throw new LauncherException(_state.FatalErrorKey ?? "error.download.failed", _state.FatalErrorDetail);
+            var latest = await _api.GetModpackLatestAsync(_config.Current.Edition, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(latest.Version)) throw new LauncherException("error.manifest.invalid", "The latest version is missing.");
+            await RefreshManifestAsync(ct, latest).ConfigureAwait(false);
+            if (HasUnseenOptionalMods())
+            {
+                Interlocked.Exchange(ref _manualSyncAfterOptional, 1);
+                Mutate(s => s with { Screen = BridgeProtocol.Screens.OnboardingOptionalMods });
+                return false;
+            }
+            if (_manifest is null) throw new LauncherException("error.manifest.invalid", "No manifest loaded.");
+            var choices = _optionalMods.CurrentChoices(_remoteOptionalMods);
+            Stage(LauncherStage.VerifyingFiles);
+            var plan = await _modpack.BuildPlanAsync(_manifest, choices, false, ReportProgress(), ct).ConfigureAwait(false);
+            if (MinecraftProcesses.IsRunning())
+                throw new LauncherException("error.game.running", "Close Minecraft before syncing.");
+            if (!plan.IsComplete || _config.Current.PlayMode != "external" && _preparedVersionId is null ||
+                !string.Equals(_config.Current.InstalledModpackVersion, _manifest.Version, StringComparison.Ordinal))
+            {
+                await StopBackgroundWorkAsync().ConfigureAwait(false);
+                StartBackgroundWork(plan, ct);
+                var result = await _backgroundDownload!.ConfigureAwait(false);
+                if (!result.Success) throw new LauncherException("error.download.failed", result.Failed.FirstOrDefault()?.Detail ?? "Sync was cancelled.");
+            }
+            if (_config.Current.PlayMode == "external")
+            {
+                if (MinecraftProcesses.IsRunning()) throw new LauncherException("error.game.running", "Close Minecraft before syncing the external profile.");
+                var id = _config.Current.ExternalLauncherId;
+                var path = _config.Current.ExternalInstancePath;
+                var instance = (await _externalLaunchers.GetInstallationsAsync(ct).ConfigureAwait(false))
+                    .FirstOrDefault(x => x.Managed && x.Launcher == id && path is not null && Path.GetFullPath(x.InstancePath).Equals(Path.GetFullPath(path), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+                if (instance is null) throw new LauncherException("error.external.registrationMissing", path);
+                var updated = await _externalLaunchers.SyncManagedFilesAsync(instance, _manifest, choices, ct).ConfigureAwait(false);
+                foreach (var relative in updated) _config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(CurrentGameDirectory()) + "|" + relative);
+                await UpdateNotifierInstaller.InstallAsync(CurrentGameDirectory(), _manifest, _config.Current.Edition, ct).ConfigureAwait(false);
+                await ApplyPerformanceProfileAsync(ct).ConfigureAwait(false);
+                if (id == "official")
+                {
+                    var host = instance.LauncherRoot ?? Path.GetDirectoryName(instance.InstancePath)!;
+                    var version = await _game.EnsureLoaderInstalledInAsync(host, _manifest, ReportProgress(), ct).ConfigureAwait(false);
+                    await _externalLaunchers.WriteOfficialProfileAsync(instance, version, ct).ConfigureAwait(false);
+                }
+            }
+            Stage(LauncherStage.Ready);
+            return true;
+        }
+        catch
+        {
+            if (State.ReadyToPlay) Stage(LauncherStage.Ready);
+            throw;
+        }
+        finally { _installGate.Release(); }
+    }
+
+    /// <summary>
+    /// Points external play at this edition's own profile, creating one when the
+    /// host launcher allows it. Otherwise the player is asked to pick one, because
+    /// another edition's profile holds the wrong Minecraft version and mods.
+    /// </summary>
+    private async Task EnsureExternalProfileForEditionAsync(CancellationToken ct)
+    {
+        var config = _config.Current;
+        if (config.PlayMode != "external" || string.IsNullOrWhiteSpace(config.Edition) || string.IsNullOrWhiteSpace(config.ExternalLauncherId)) return;
+
+        bool Mine(ManagedInstallation x) => string.Equals(x.Edition, config.Edition, StringComparison.OrdinalIgnoreCase);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var installations = await _externalLaunchers.GetInstallationsAsync(ct).ConfigureAwait(false);
+        var current = installations.FirstOrDefault(x => x.Managed && x.Launcher == config.ExternalLauncherId
+            && config.ExternalInstancePath is not null && Path.GetFullPath(x.InstancePath).Equals(Path.GetFullPath(config.ExternalInstancePath), comparison));
+        if (current is not null && (current.Edition is null || Mine(current))) return;
+
+        var launcher = config.ExternalLauncherId;
+        var existing = installations.FirstOrDefault(x => x.Managed && Mine(x) && x.Launcher == launcher && Directory.Exists(x.InstancePath));
+        ManagedInstallation? next = existing;
+        if (next is null && launcher != "modrinth" && launcher != "curseforge" && _manifest is not null)
+        {
+            var name = EditionProfileName();
+            try
+            {
+                next = launcher == "official"
+                    ? await _externalLaunchers.CreateOrSelectOfficialAsync(current?.LauncherRoot, _manifest, ct, name).ConfigureAwait(false)
+                    : await _externalLaunchers.CreateOrSelectMmcAsync(launcher, current?.LauncherRoot, _manifest, ct, name).ConfigureAwait(false);
+            }
+            catch (LauncherException ex)
+            {
+                Console.Error.WriteLine($"no external profile for {config.Edition}: {ex.ErrorKey}");
+            }
+        }
+
+        config.ExternalLauncherId = next?.Launcher;
+        config.ExternalInstancePath = next?.InstancePath;
+        RememberEditionLauncher();
+        await _config.SaveAsync(ct).ConfigureAwait(false);
+        Mutate(s => s with { ExternalLauncherId = next?.Launcher, InstancePath = CurrentGameDirectory() });
+    }
+
+    private string? EditionProfileName()
+    {
+        var edition = _config.Current.Edition;
+        if (string.IsNullOrWhiteSpace(edition)) return null;
+        return _editions.FirstOrDefault(x => string.Equals(x.Id, edition, StringComparison.OrdinalIgnoreCase))?.Name ?? "DUSMP " + edition;
+    }
+
+    public void AttachUpdateManager(Background.BackgroundIntegration background, Background.UpdateStatusStore status, Background.UpdateCoordinator coordinator)
+    {
+        _background = background;
+        _updateStatus = status;
+        _updateCoordinator = coordinator;
+    }
+
+    public object GetPlayTime()
+    {
+        var time = new PlayTimeStore(_paths).Read();
+        return new { islands = time.Islands, preDusmp = time.PreDusmp, other = time.Other, total = time.Total };
+    }
+
+    public object GetUpdateOverview() => new
+    {
+        launcherVersion = LauncherVersion,
+        supported = _updateCoordinator is not null,
+        status = _updateStatus?.Read() ?? new Background.UpdateSnapshot(),
+        startWithSystem = _config.Current.StartWithSystem,
+        keepInBackground = _config.Current.KeepInBackground,
+        trayIcon = _config.Current.TrayIcon,
+        discordPresence = _config.Current.DiscordPresence,
+        agentRunning = _background?.AgentRunning ?? false,
+    };
+
+    public async Task CheckUpdatesNowAsync(CancellationToken ct = default)
+    {
+        if (_updateCoordinator is { } coordinator)
+            await coordinator.RunAsync(installLauncher: false, ct).ConfigureAwait(false);
+    }
+
+    public async Task InstallLauncherUpdateAsync(CancellationToken ct = default)
+    {
+        if (_state.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running)
+            throw new LauncherException("error.game.running");
+        if (_launcherUpdates is not null) await _launcherUpdates.CheckAsync(new InlineProgress(OnUpdateProgress), ct).ConfigureAwait(false);
+    }
+
+    public async Task SetBackgroundOptionsAsync(bool startWithSystem, bool keepInBackground, string? trayIcon = null, bool? discordPresence = null, CancellationToken ct = default)
+    {
+        if (trayIcon is not null && !Background.TrayPolicy.IsValid(trayIcon)) throw new LauncherException("error.unknown", "Unknown tray option.");
+        await _mutex.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            _config.Current.StartWithSystem = startWithSystem;
+            _config.Current.KeepInBackground = keepInBackground;
+            if (trayIcon is not null) _config.Current.TrayIcon = trayIcon;
+            if (discordPresence is { } presence) _config.Current.DiscordPresence = presence;
+            await _config.SaveAsync(ct).ConfigureAwait(false);
+            _background?.Apply(_config.Current);
+        }
+        finally { _mutex.Release(); }
+    }
+
+    /// <summary>
+    /// With the window open it owns the installation, so the checks the agent
+    /// would otherwise run happen here: once when ready, then periodically.
+    /// </summary>
+    public async Task RunPeriodicUpdateChecksAsync(CancellationToken ct)
+    {
+        if (_updateCoordinator is null) return;
+        while (!_state.ReadyToPlay) await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        while (true)
+        {
+            await CheckUpdatesNowAsync(ct).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMinutes(30), ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The window's share of an update run: every edition and external profile, checked against the server.</summary>
+    public async Task<UpdateReport> VerifyManagedInstallationsAsync(Action<double?> progress, CancellationToken ct)
+    {
+        if (!_state.ReadyToPlay || _launcherUpdateBlocked
+            || _state.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running
+            || _backgroundDownload is { IsCompleted: false })
+            return new UpdateReport { Deferred = true };
+
+        string? before;
+        UpdateReport report;
+        await _installGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            before = _config.Current.InstalledModpackVersion;
+            report = await new BackgroundUpdater(_paths, ct, _config, ignoreOwnLauncher: true) { Progress = progress }.RunOnceAsync().ConfigureAwait(false);
+        }
+        finally { _installGate.Release(); }
+
+        // The pack moved under the window, which has to pick up the new manifest and loader.
+        if (!string.Equals(before, _config.Current.InstalledModpackVersion, StringComparison.Ordinal))
+            await SyncNowAsync(ct).ConfigureAwait(false);
+        return report;
     }
 
     public async Task RepairAsync(CancellationToken ct = default)
@@ -1380,12 +1739,18 @@ public sealed class LauncherCore : ILauncherCore
         if (string.Equals(next.Instance, _editionPaths.Instance, StringComparison.Ordinal)) return;
 
         _editionPaths = next;
+        _remoteOptionalMods = Array.Empty<OptionalMod>();
+        _externalLaunchers = new ExternalLauncherManager(next);
         if (_editionComponents is null) return;
 
         var built = _editionComponents(next);
         _modpack = built.Modpack;
         _manifests = built.Manifests;
+        _game.GameExited -= OnGameExited;
+        _game.Exited -= OnGameDiagnosed;
         _game = built.Game;
+        _game.GameExited += OnGameExited;
+        _game.Exited += OnGameDiagnosed;
     }
 
     /// <summary>The packs the player can choose between, and the one in use.</summary>
@@ -1442,10 +1807,23 @@ public sealed class LauncherCore : ILauncherCore
             await StopBackgroundWorkAsync().ConfigureAwait(false);
             _preparedVersionId = null;
 
-            _config.Current.Edition = edition.Id;
+            // Each edition keeps its own answer. One seen for the first time is
+            // asked about on the home screen rather than inheriting the last one.
+            var config = _config.Current;
+            RememberEditionLauncher();
+            var inherits = string.IsNullOrWhiteSpace(config.Edition) && config.EditionLaunchers.Count == 0;
+            config.Edition = edition.Id;
+            if (inherits) RememberEditionLauncher();
+            else if (NeedsEditionLauncherChoice(config))
+            {
+                config.PlayMode = "dusmp";
+                config.ExternalLauncherId = null;
+                config.ExternalInstancePath = null;
+            }
+            ApplyEditionLauncher(edition.Id);
             await _config.SaveAsync(ct).ConfigureAwait(false);
             UseEdition(edition.Id);
-            Mutate(s => s with { Edition = edition.Id, ReadyToPlay = false, InstalledVersion = null });
+            Mutate(s => s with { Edition = edition.Id, PlayMode = config.PlayMode, ExternalLauncherId = config.ExternalLauncherId, ReadyToPlay = false, InstalledVersion = null });
         }
         finally { _installGate.Release(); }
 
@@ -1522,9 +1900,31 @@ public sealed class LauncherCore : ILauncherCore
         finally { _mutex.Release(); }
     }
 
+    private async Task ApplyPerformanceProfileAsync(CancellationToken ct)
+    {
+        var config = _config.Current;
+        var root = Path.GetFullPath(CurrentGameDirectory());
+        config.PerformanceProfileApplied ??= new Dictionary<string, int>();
+        bool changed = false;
+        string Key(string relative) => root + "|" + relative;
+        var keepBackups = config.PlayMode != "external" || config.ExternalLauncherId is not ("modrinth" or "curseforge");
+
+        // The standard configs go to every profile, low end or not, so they come before the preset check.
+        StandardConfigs.ApplyDefaults(root,
+            relative => !config.PerformanceProfileApplied.TryGetValue(Key(relative), out var revision) || revision != StandardConfigs.Revision,
+            relative => { config.PerformanceProfileApplied[Key(relative)] = StandardConfigs.Revision; changed = true; },
+            keepBackups);
+        if (config.Game.JvmPreset == JvmPresets.Smooth) { if (changed) await _config.SaveAsync(ct).ConfigureAwait(false); return; }
+        PerformanceProfile.Apply(root,
+            relative => !config.PerformanceProfileApplied.TryGetValue(Key(relative), out var generation) || generation != config.PerformanceProfileGeneration,
+            relative => { config.PerformanceProfileApplied[Key(relative)] = config.PerformanceProfileGeneration; changed = true; },
+            createBackup: config.PlayMode != "external" || config.ExternalLauncherId is not ("modrinth" or "curseforge"));
+        if (changed) await _config.SaveAsync(ct).ConfigureAwait(false);
+    }
+
     private void RequireDevicePresetForSetup()
     {
-        if (JvmPresets.IsKnown(_config.Current.Game.JvmPreset)) return;
+        if (_config.Current.PerformanceProfileRevision >= JvmPresets.ProfileRevision && JvmPresets.IsKnown(_config.Current.Game.JvmPreset)) return;
         Mutate(s => s with { Screen = BridgeProtocol.Screens.OnboardingDevice });
         throw new LauncherException("error.device.required");
     }
@@ -1532,8 +1932,10 @@ public sealed class LauncherCore : ILauncherCore
     public string? ValidateOfflineUsername(string username) => _offline.ValidateUsername(username);
 
     private string CurrentGameDirectory() => _config.Current.PlayMode == "external" && _config.Current.ExternalInstancePath is { Length: > 0 } externalPath
-        ? _config.Current.ExternalLauncherId == "prism" ? Path.Combine(externalPath, ".minecraft") : externalPath
+        ? ExternalLauncherDiscovery.MmcFamily.Contains(_config.Current.ExternalLauncherId) ? Path.Combine(externalPath, ".minecraft") : externalPath
         : _editionPaths.Instance;
+
+    public GameLogChunk ReadGameLog(string? file, long offset) => GameLogReader.Read(_paths.Logs, file, offset);
 
     public void OpenInstanceFolder()
     {
@@ -1629,6 +2031,8 @@ public sealed class LauncherCore : ILauncherCore
         Mutate(s => s with { OptionalMods = views });
     }
 
+    private bool HasUnseenOptionalMods() => _optionalMods.Merge(_remoteOptionalMods).Any(mod => mod.IsNew);
+
     private void OnDownloadStats(DownloadStats stats)
     {
         PublishProgress(new ProgressSnapshot
@@ -1646,12 +2050,105 @@ public sealed class LauncherCore : ILauncherCore
         });
     }
 
+    private void OnGameDiagnosed(GameExitInfo info)
+    {
+        _crashEvidence = info.Evidence;
+        Mutate(s => s with { CrashDiagnosisKey = info.DiagnosisKey });
+        if (info.DiagnosisKey != CrashDiagnosis.CodeCache || _config.Current.Game.CodeCacheRelief) return;
+        _config.Current.Game.CodeCacheRelief = true;
+        _ = _config.SaveAsync();
+    }
+
+    /// <summary>Saves a sanitized copy of the last run's files and shows where.</summary>
+    public string CollectCrashLogs()
+    {
+        var bundle = CrashDiagnosis.CreateBundle(_crashEvidence, Path.Combine(_paths.Logs, "diagnostics"), _state.Profile?.Username);
+        OpenPath(Path.GetDirectoryName(bundle)!);
+        return bundle;
+    }
+
+    public void DismissCrashDiagnosis() => Mutate(s => s with { CrashDiagnosisKey = null });
+
     private void OnGameExited(int exitCode)
     {
+        var stopped = Interlocked.Exchange(ref _stopRequested, 0) != 0;
+        var edition = _config.Current.Edition;
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_exitRefreshLock) _exitRefresh = ready.Task;
         Mutate(s => s with
         {
-            GameState = exitCode == 0 ? GameRunState.Idle : GameRunState.Crashed,
+            GameState = exitCode == 0 || stopped ? GameRunState.Idle : GameRunState.Crashed,
         });
+        _ = RefreshAfterExitAsync(edition, ready);
+    }
+
+    // The caller holds _installGate and has joined any previous download.
+    private async Task<bool> RefreshManifestAsync(CancellationToken ct, ModpackLatestInfo? latest = null)
+    {
+        latest ??= await TryApi(() => _api.GetModpackLatestAsync(_config.Current.Edition, ct)).ConfigureAwait(false);
+        if (latest is null || string.IsNullOrWhiteSpace(latest.Version)) return false;
+        Mutate(s => s with { LatestVersion = latest.Version });
+        if (_manifest is not null && string.Equals(_manifest.Version, latest.Version, StringComparison.Ordinal))
+        {
+            var currentOptional = await TryApi(() => _api.GetOptionalModsAsync(_manifest.Version, ct)).ConfigureAwait(false);
+            if (currentOptional is not null) { _remoteOptionalMods = currentOptional; RefreshOptionalModState(); PromptForNewOptionalMods(); }
+            return currentOptional is not null && HasUnseenOptionalMods();
+        }
+
+        // Once the service announces a new version, do not launch a stale pack
+        // when fetching or validating that version fails.
+        var manifest = await _api.GetModpackManifestAsync(latest.Version, ct).ConfigureAwait(false);
+        _manifests.Validate(manifest);
+        if (!string.Equals(manifest.Version, latest.Version, StringComparison.Ordinal))
+            throw new LauncherException("error.manifest.invalid", "Manifest version does not match the latest version.");
+        if (!string.IsNullOrWhiteSpace(_config.Current.Edition) && !string.IsNullOrWhiteSpace(manifest.Edition) && !string.Equals(manifest.Edition, _config.Current.Edition, StringComparison.OrdinalIgnoreCase))
+            throw new LauncherException("error.manifest.invalid", "Manifest belongs to a different edition.");
+        var optional = await TryApi(() => _api.GetOptionalModsAsync(manifest.Version, ct)).ConfigureAwait(false);
+        await _manifests.SaveCacheAsync(manifest, ct).ConfigureAwait(false);
+        _manifest = manifest;
+        _preparedVersionId = null;
+        if (optional is not null) _remoteOptionalMods = optional;
+        RefreshOptionalModState();
+        PromptForNewOptionalMods();
+        Mutate(s => s with { MinecraftVersion = manifest.Minecraft });
+        return true;
+    }
+
+    private void PromptForNewOptionalMods()
+    {
+        if (!_config.Current.FirstLaunch && HasUnseenOptionalMods() &&
+            State.GameState is not (GameRunState.Preparing or GameRunState.Launching or GameRunState.Running))
+            Mutate(s => s with { Screen = BridgeProtocol.Screens.OnboardingOptionalMods });
+    }
+
+    private async Task RefreshAfterExitAsync(string? edition, TaskCompletionSource<bool> completion)
+    {
+        var refreshed = false;
+        try
+        {
+            await _installGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!string.Equals(edition, _config.Current.Edition, StringComparison.Ordinal) ||
+                    _state.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running)
+                    return;
+                if (_backgroundDownload is { } running) await running.ConfigureAwait(false);
+                await ApplyPerformanceProfileAsync(CancellationToken.None).ConfigureAwait(false);
+                if (await RefreshManifestAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    await StopBackgroundWorkAsync().ConfigureAwait(false);
+                    await PlanBackgroundWorkAsync(false, CancellationToken.None).ConfigureAwait(false);
+                    await _backgroundDownload!.ConfigureAwait(false);
+                }
+                refreshed = true;
+            }
+            finally { _installGate.Release(); }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"post-game update check failed: {ex.Message}");
+        }
+        finally { completion.TrySetResult(refreshed); }
     }
 
     private sealed class InlineProgress(Action<ProgressSnapshot> report) : IProgress<ProgressSnapshot>
@@ -1683,6 +2180,10 @@ public sealed class LauncherCore : ILauncherCore
         Mutate(s => s with { Progress = progress });
         ProgressChanged?.Invoke(progress);
     }
+
+    private static bool IsLocalUpdateProblem(string key) => key is "error.launcher.updatePermissions" or "error.launcher.updateRecovered"
+        or "error.launcher.updatePlatform" or "error.launcher.updateSpace" or "error.launcher.updateDownload"
+        or "error.launcher.updateTimeout" or "error.launcher.updateIntegrity";
 
     private void RequireLauncherUpdateReady()
     {

@@ -1,0 +1,5 @@
+DUSMP Launcher 1.3.3
+
+- O launcher agora remove sozinho arquivos de configuração vazios ou corrompidos que impediam o jogo de abrir.
+- Novo botão ao lado de Jogar para ver os logs do jogo ao vivo.
+- O botão de sincronizar o modpack não é mais bloqueado por outros programas Java abertos; ele só espera quando o Minecraft está rodando.

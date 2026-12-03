@@ -11,8 +11,9 @@ public static class OfficialLauncherProfile
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static async Task WriteAsync(string minecraftRoot, string versionId, string gameDirectory,
-        string? javaArguments, CancellationToken ct = default, bool microsoftStore = false)
+        string? javaArguments, CancellationToken ct = default, bool microsoftStore = false, string? profileKey = null, string? profileName = null)
     {
+        var key = profileKey ?? ProfileKey;
         // The Win32 launcher and the Microsoft Store launcher use different files.
         // If both exist, keep the DUSMP entry usable in either without copying profiles between them.
         var names = new[] { "launcher_profiles.json", "launcher_profiles_microsoft_store.json" };
@@ -38,16 +39,16 @@ public static class OfficialLauncherProfile
 
             var profiles = root["profiles"] as JsonObject;
             if (profiles is null) { profiles = new JsonObject(); root["profiles"] = profiles; }
-            if (profiles[ProfileKey] is not null && profiles[ProfileKey] is not JsonObject)
+            if (profiles[key] is not null && profiles[key] is not JsonObject)
                 throw new LauncherException("error.external.profileUnreadable", "Invalid DUSMP profile: " + file);
-            var profile = profiles[ProfileKey] as JsonObject;
-            if (profile is null) { profile = new JsonObject(); profiles[ProfileKey] = profile; }
+            var profile = profiles[key] as JsonObject;
+            if (profile is null) { profile = new JsonObject(); profiles[key] = profile; }
             else if (profile["gameDir"] is not JsonValue gameValue || !gameValue.TryGetValue<string>(out var previousDirectory)
                 || !Path.GetFullPath(previousDirectory).Equals(Path.GetFullPath(gameDirectory),
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new LauncherException("error.external.instanceExists", "The existing DUSMP profile points at a different game directory: " + file);
 
-            profile["name"] = "DUSMP";
+            profile["name"] = profileName ?? "DUSMP";
             profile["type"] = "custom";
             profile["lastVersionId"] = versionId;
             profile["gameDir"] = gameDirectory;

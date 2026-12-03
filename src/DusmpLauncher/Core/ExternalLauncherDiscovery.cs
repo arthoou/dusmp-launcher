@@ -7,11 +7,22 @@ namespace DusmpLauncher.Core;
 public sealed record ExternalLauncherEnvironment(bool IsWindows, string Home, string DataHome, string ConfigHome,
     string LocalAppData, string RoamingAppData, IReadOnlyList<string> ProgramDirectories,
     IReadOnlyList<string> PathDirectories, IReadOnlyList<string> ApplicationDirectories,
-    IReadOnlyList<string> FlatpakInstallations, IReadOnlyList<string> IconDirectories)
+    IReadOnlyList<string> FlatpakInstallations, IReadOnlyList<string> IconDirectories,
+    bool IsMac = false, IReadOnlyList<string>? ApplicationBundleDirectories = null)
 {
     public static ExternalLauncherEnvironment Current()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (OperatingSystem.IsMacOS())
+        {
+            // Launchers keep their data under Library/Application Support and live in .app bundles.
+            // GUI apps start with a bare PATH, so what is installed is looked for in the bundle folders.
+            var support = Path.Combine(home, "Library", "Application Support");
+            return new(false, home, support, support, support, support, Array.Empty<string>(),
+                (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Where(Path.IsPathFullyQualified).ToArray(),
+                Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(),
+                IsMac: true, ApplicationBundleDirectories: new[] { "/Applications", Path.Combine(home, "Applications") });
+        }
         var data = AbsoluteEnvironmentPath("XDG_DATA_HOME") ?? Path.Combine(home, ".local", "share");
         var config = AbsoluteEnvironmentPath("XDG_CONFIG_HOME") ?? Path.Combine(home, ".config");
         var dataDirs = (Environment.GetEnvironmentVariable("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share")
@@ -61,6 +72,11 @@ public sealed record ExternalLaunchCommand(string Executable, IReadOnlyList<stri
 /// <summary>Reads known install locations and desktop entries; never runs launchers during discovery.</summary>
 public sealed class ExternalLauncherDiscovery
 {
+    // Their publishers only offer these logos as bitmaps.
+    private static readonly HashSet<string> RasterIcons = new(StringComparer.Ordinal) { "modrinth", "official", "sklauncher", "tlauncher", "gdlauncher" };
+
+    public static string DisplayName(string id) => Known.FirstOrDefault(x => x.Id == id)?.Name ?? id;
+
     private sealed record Definition(string Id, string Name, string DirectoryName, string[] Executables, string? FlatpakId = null)
     {
         /// <summary>
@@ -98,6 +114,18 @@ public sealed class ExternalLauncherDiscovery
     /// <summary>The settings file a launcher of the MultiMC family keeps in its data directory.</summary>
     public static string ConfigFileFor(string launcherId) =>
         Known.FirstOrDefault(x => x.Id == launcherId)?.ConfigFile ?? "prismlauncher.cfg";
+    // Where each launcher lives on a Mac: the app bundle, and the program inside it.
+    private static readonly Dictionary<string, (string Bundle, string[] Programs)> MacApps = new()
+    {
+        ["prism"] = ("Prism Launcher.app", new[] { "prismlauncher" }),
+        ["polymc"] = ("PolyMC.app", new[] { "polymc" }),
+        ["multimc"] = ("MultiMC.app", new[] { "MultiMC" }),
+        ["modrinth"] = ("Modrinth App.app", new[] { "Modrinth App", "modrinth-app" }),
+        ["curseforge"] = ("CurseForge.app", new[] { "CurseForge" }),
+        ["official"] = ("Minecraft.app", new[] { "launcher" }),
+        ["gdlauncher"] = ("GDLauncher.app", new[] { "GDLauncher", "gdlauncher" }),
+    };
+
     private static readonly Definition[] Known =
     {
         new("prism", "Prism Launcher", "PrismLauncher", new[] { "prismlauncher", "PrismLauncher.exe", "prismlauncher.exe" }, "org.prismlauncher.PrismLauncher") { ConfigFile = "prismlauncher.cfg" },
@@ -133,6 +161,7 @@ public sealed class ExternalLauncherDiscovery
         var command = preferredRoot is null ? null : FindExecutable(def.Executables, new[] { root! }, includePath: false);
         var explicitlySelectedExecutable = command is not null;
         command ??= FindExecutable(def.Executables, executableRoots.Concat(roots));
+        command ??= FindMacApp(def.Id);
         if (preferredRoot is null && def.ConfigFile is not null && command is not null && IsPortable(def, Path.GetDirectoryName(command.Executable)!))
             root = Path.GetDirectoryName(command.Executable);
         string? iconName = null;
@@ -187,7 +216,7 @@ public sealed class ExternalLauncherDiscovery
                 if (matchesRoot) break;
             }
         }
-        if (!_environment.IsWindows && (command is null || preferredRoot is not null))
+        if (!_environment.IsWindows && !_environment.IsMac && (command is null || preferredRoot is not null))
         {
             var commonDirectories = new[] { Path.Combine(_environment.Home, "Applications"), Path.Combine(_environment.Home, "AppImages"), Path.Combine(_environment.Home, "Downloads") };
             var directories = preferredRoot is null ? commonDirectories : new[] { root! }.Concat(commonDirectories);
@@ -206,7 +235,7 @@ public sealed class ExternalLauncherDiscovery
             var store = FindStoreLauncher();
             if (command is null || root is not null && File.Exists(Path.Combine(root, "launcher_profiles_microsoft_store.json"))) command = store ?? command;
         }
-        if (!_environment.IsWindows && def.FlatpakId is { } appId)
+        if (!_environment.IsWindows && !_environment.IsMac && def.FlatpakId is { } appId)
         {
             var flatpak = ResolveExecutable("flatpak");
             var installations = _environment.FlatpakInstallations;
@@ -234,14 +263,14 @@ public sealed class ExternalLauncherDiscovery
         // Everything DUSMP has an adapter for: the MultiMC family gets a real
         // instance, the official launcher gets a profile pointed at a game
         // directory.
-        var manageable = MmcFamily.Contains(def.Id) || def.Id == "official";
-        return new(def.Id, def.Name, detected, root, _environment.IsWindows ? "Windows" : "Linux", manageable, null)
+        var manageable = MmcFamily.Contains(def.Id) || def.Id is "official" or "modrinth" or "curseforge";
+        return new(def.Id, def.Name, detected, root, _environment.IsWindows ? "Windows" : _environment.IsMac ? "macOS" : "Linux", manageable, null)
         {
             // An installed launcher already has its real logo on disk, which is
             // the user's own file and always beats our stand-in. Only three of
             // the ten marks we can legally bundle are the genuine article, so
             // this is what puts a real icon on most rows.
-            IconUrl = InstalledIconUrl(iconName) ?? $"app://launcher/assets/launchers/{def.Id}.svg",
+            IconUrl = InstalledIconUrl(iconName) ?? $"app://launcher/assets/launchers/{def.Id}.{(RasterIcons.Contains(def.Id) ? "png" : "svg")}",
             InstallationKind = command?.Kind,
             ReasonKey = manageable ? null : "error.external.adapterUnavailable",
             Command = command
@@ -335,7 +364,9 @@ public sealed class ExternalLauncherDiscovery
             if (def.Id == "prism") yield return Path.Combine(_environment.Home, "scoop", "persist", "prismlauncher");
             yield break;
         }
-        if (def.DirectoryName.StartsWith('.')) yield return Path.Combine(_environment.Home, def.DirectoryName);
+        // The official launcher keeps its data in Application Support/minecraft on a Mac, not in ~/.minecraft.
+        if (_environment.IsMac && def.Id == "official") yield return Path.Combine(_environment.DataHome, "minecraft");
+        else if (def.DirectoryName.StartsWith('.')) yield return Path.Combine(_environment.Home, def.DirectoryName);
         else yield return Path.Combine(_environment.DataHome, def.DirectoryName);
         yield return Path.Combine(_environment.ConfigHome, def.DirectoryName);
         if (def.Id == "prism") yield return Path.Combine(_environment.Home, "PrismLauncher");
@@ -344,6 +375,19 @@ public sealed class ExternalLauncherDiscovery
         if (def.Id == "multimc") yield return Path.Combine(_environment.Home, "MultiMC");
         if (def.Id == "sklauncher") yield return Path.Combine(_environment.Home, ".minecraft", "sklauncher");
         if (def.Id == "atlauncher") yield return Path.Combine(_environment.Home, ".atl");
+    }
+
+    /// <summary>The program inside an installed .app, started directly so it can be given arguments.</summary>
+    private ExternalLaunchCommand? FindMacApp(string id)
+    {
+        if (!_environment.IsMac || !MacApps.TryGetValue(id, out var app)) return null;
+        foreach (var directory in _environment.ApplicationBundleDirectories ?? Array.Empty<string>())
+            foreach (var program in app.Programs)
+            {
+                var candidate = Path.Combine(directory, app.Bundle, "Contents", "MacOS", program);
+                if (IsExecutable(candidate)) return new(candidate, Array.Empty<string>(), "macOS app");
+            }
+        return null;
     }
 
     private ExternalLaunchCommand? FindExecutable(IEnumerable<string> executables, IEnumerable<string> roots, bool includePath = true)

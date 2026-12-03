@@ -33,6 +33,7 @@ public interface ILauncherCore
     Task SetJvmPresetAsync(string preset, CancellationToken ct = default);
     Task SetCountryAsync(string code, CancellationToken ct = default);
     Task SetPlayModeAsync(string mode, CancellationToken ct = default);
+    Task SetEditionLaunchersAsync(IReadOnlyList<EditionLauncherAnswer> answers, CancellationToken ct = default);
     IReadOnlyList<ExternalLauncherInfo> GetExternalLaunchers();
     Task SelectExternalLauncherAsync(string id, string? root, CancellationToken ct = default);
     Task<PlayerProfile> SignInMicrosoftAsync(Action<Bridge.DeviceCodePrompt> onPrompt, CancellationToken ct = default, bool useDeviceCode = false);
@@ -56,6 +57,20 @@ public interface ILauncherCore
 
     /// <summary>Stops the running game, so Play can double as a Stop button.</summary>
     Task StopGameAsync(CancellationToken ct = default);
+    Task<bool> SyncNowAsync(CancellationToken ct = default);
+    string CollectCrashLogs();
+    void DismissCrashDiagnosis();
+
+    /// <summary>Versions, status and background settings for the updates section.</summary>
+    object GetUpdateOverview();
+
+    /// <summary>Seconds played per edition and in total, for the corner of the home screen.</summary>
+    object GetPlayTime();
+    Task CheckUpdatesNowAsync(CancellationToken ct = default);
+
+    /// <summary>Installs a launcher release that was only reported, restarting the window.</summary>
+    Task InstallLauncherUpdateAsync(CancellationToken ct = default);
+    Task SetBackgroundOptionsAsync(bool startWithSystem, bool keepInBackground, string? trayIcon = null, bool? discordPresence = null, CancellationToken ct = default);
 
     /// <summary>Full rehash and repair of the installation.</summary>
     Task RepairAsync(CancellationToken ct = default);
@@ -111,6 +126,9 @@ public interface ILauncherCore
     /// <summary>Reveals the shared instances directory in the desktop file manager.</summary>
     void OpenInstanceFolder();
 
+    /// <summary>The game output after <paramref name="offset"/> in <paramref name="file"/>.</summary>
+    GameLogChunk ReadGameLog(string? file, long offset);
+
     /// <summary>
     /// Opens a URL in the player's real browser. Only accepts http/https, because
     /// the UI is allowed to ask for this and must not be able to launch a local
@@ -118,3 +136,7 @@ public interface ILauncherCore
     /// </summary>
     void OpenExternalUrl(string url);
 }
+
+/// <summary>One line of the first-run launcher question.</summary>
+public sealed record EditionLauncherAnswer(string Edition, string Mode, string? LauncherId);
+

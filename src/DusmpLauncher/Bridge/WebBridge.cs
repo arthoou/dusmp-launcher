@@ -19,8 +19,10 @@ public sealed class WebBridge
     private readonly Action _minimize;
     private readonly Action _close;
     private readonly Func<Task<string?>> _chooseFolder;
+    private readonly Func<string, Task<string?>> _chooseExternalProfile;
     private readonly Func<Task<string?>> _choosePng;
     private readonly Action _openSkinWindow;
+    private readonly Action _openLogsWindow;
     private readonly Func<Task<string[]?>> _chooseMods;
 
     /// <summary>Cancels an in-flight device-code sign-in when the player backs out.</summary>
@@ -37,7 +39,9 @@ public sealed class WebBridge
         Func<Task<string?>>? chooseFolder = null,
         Func<Task<string?>>? choosePng = null,
         Action? openSkinWindow = null,
-        Func<Task<string[]?>>? chooseMods = null)
+        Action? openLogsWindow = null,
+        Func<Task<string[]?>>? chooseMods = null,
+        Func<string, Task<string?>>? chooseExternalProfile = null)
     {
         _core = core;
         _languages = languages;
@@ -45,8 +49,10 @@ public sealed class WebBridge
         _minimize = minimize;
         _close = close;
         _chooseFolder = chooseFolder ?? (() => Task.FromResult<string?>(null));
+        _chooseExternalProfile = chooseExternalProfile ?? (_ => _chooseFolder());
         _choosePng = choosePng ?? (() => Task.FromResult<string?>(null));
         _openSkinWindow = openSkinWindow ?? (() => { });
+        _openLogsWindow = openLogsWindow ?? (() => { });
         _chooseMods = chooseMods ?? (() => Task.FromResult<string[]?>(null));
 
         _core.StateChanged += OnStateChanged;
@@ -148,6 +154,50 @@ public sealed class WebBridge
                 return new { code };
             }
 
+            case BridgeProtocol.Commands.SyncNow:
+                return new { completed = await _core.SyncNowAsync().ConfigureAwait(false) };
+
+            case BridgeProtocol.Commands.CollectCrashLogs:
+                return new { file = _core.CollectCrashLogs() };
+
+            case BridgeProtocol.Commands.DismissCrashDiagnosis:
+                _core.DismissCrashDiagnosis();
+                return null;
+
+            case BridgeProtocol.Commands.GetPlayTime:
+                return _core.GetPlayTime();
+
+            case BridgeProtocol.Commands.GetUpdateOverview:
+                return _core.GetUpdateOverview();
+
+            case BridgeProtocol.Commands.CheckUpdatesNow:
+                await _core.CheckUpdatesNowAsync().ConfigureAwait(false);
+                return _core.GetUpdateOverview();
+
+            case BridgeProtocol.Commands.InstallLauncherUpdate:
+                await _core.InstallLauncherUpdateAsync().ConfigureAwait(false);
+                return null;
+
+            case BridgeProtocol.Commands.SetBackgroundOptions:
+            {
+                var payload = request.Payload ?? throw new LauncherException("error.unknown", "Missing options.");
+                await _core.SetBackgroundOptionsAsync(payload.GetProperty("startWithSystem").GetBoolean(),
+                    payload.GetProperty("keepInBackground").GetBoolean(),
+                    payload.TryGetProperty("trayIcon", out var tray) && tray.ValueKind == System.Text.Json.JsonValueKind.String ? tray.GetString() : null,
+                    payload.TryGetProperty("discordPresence", out var rpc) && (rpc.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False) ? rpc.GetBoolean() : null).ConfigureAwait(false);
+                return _core.GetUpdateOverview();
+            }
+
+            case BridgeProtocol.Commands.SetEditionLaunchers:
+            {
+                var payload = request.Payload ?? throw new LauncherException("error.unknown", "Missing choices.");
+                var answers = payload.GetProperty("choices").EnumerateArray().Select(x => new Core.EditionLauncherAnswer(
+                    x.GetProperty("edition").GetString() ?? "", x.GetProperty("mode").GetString() ?? "",
+                    x.TryGetProperty("launcherId", out var id) ? id.GetString() : null)).ToArray();
+                await _core.SetEditionLaunchersAsync(answers).ConfigureAwait(false);
+                return null;
+            }
+
             case BridgeProtocol.Commands.SetPlayMode:
                 await _core.SetPlayModeAsync(RequireString(request, "mode")).ConfigureAwait(false);
                 return null;
@@ -162,7 +212,7 @@ public sealed class WebBridge
                 var chooseFolder = request.Payload is { ValueKind: JsonValueKind.Object } selection && selection.TryGetProperty("chooseFolder", out var choose) && choose.ValueKind == JsonValueKind.True;
                 if (chooseFolder)
                 {
-                    path = await _chooseFolder().ConfigureAwait(false);
+                    path = id is "modrinth" or "curseforge" ? await _chooseExternalProfile(id).ConfigureAwait(false) : await _chooseFolder().ConfigureAwait(false);
                     if (string.IsNullOrWhiteSpace(path)) return new { selected = false };
                 }
                 if (string.IsNullOrWhiteSpace(path))
@@ -267,6 +317,18 @@ public sealed class WebBridge
             case BridgeProtocol.Commands.OpenSkinWindow:
                 _openSkinWindow();
                 return null;
+
+            case BridgeProtocol.Commands.OpenLogsWindow:
+                _openLogsWindow();
+                return null;
+
+            case BridgeProtocol.Commands.GetGameLog:
+            {
+                var payload = request.Payload;
+                var file = payload is { } a && a.TryGetProperty("file", out var f) && f.ValueKind == System.Text.Json.JsonValueKind.String ? f.GetString() : null;
+                var offset = payload is { } b && b.TryGetProperty("offset", out var o) && o.TryGetInt64(out var at) ? at : 0L;
+                return _core.ReadGameLog(file, offset);
+            }
 
             case BridgeProtocol.Commands.GoToScreen:
                 _core.GoToScreen(RequireString(request, "screen"));

@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.13
+
+- Tempo de jogo no canto inferior direito da tela principal: à direita o total, e à esquerda só a edição do perfil atual (Islands ou Pre-DUSMP). O launcher conta enquanto o jogo está aberto, mesmo com a janela fechada (a contagem começa agora, não recupera horas antigas).
+- Janela do launcher um pouco maior (1100x700), com os painéis de configuração, instalação e escolhas também maiores.

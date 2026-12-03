@@ -223,7 +223,7 @@
       <div class="panel panel-narrow">
         <header class="panel-head">
           <h1 class="panel-title" data-i18n="onboarding.playMode.title"></h1>
-          <p class="panel-sub" data-i18n="onboarding.playMode.subtitle"></p>
+          <p class="panel-sub" id="playmode-subtitle"></p>
         </header>
         <div class="account-grid">
           <article class="account-card">
@@ -238,6 +238,21 @@
           </article>
         </div>
         <footer class="panel-foot"><button class="btn btn-ghost" id="playmode-back" data-i18n="common.back"></button></footer>
+      </div>
+    </section>
+
+    <section class="screen screen-picker" id="screen-onboarding-launchers" data-screen="onboarding-launchers">
+      <div class="panel panel-tall">
+        <header class="panel-head">
+          <h1 class="panel-title" data-i18n="onboarding.launchers.title"></h1>
+          <p class="panel-sub" data-i18n="onboarding.launchers.subtitle"></p>
+        </header>
+        <div class="edition-launchers" id="edition-launchers"></div>
+        <footer class="panel-foot">
+          <button type="button" class="btn btn-ghost" id="launchers-back" data-i18n="common.back"></button>
+          <span class="panel-foot-spacer"></span>
+          <button type="button" class="btn btn-primary" id="launchers-continue" data-i18n="common.continue"></button>
+        </footer>
       </div>
     </section>
 
@@ -381,7 +396,21 @@
           <div class="edition-switch" id="edition-switch" hidden role="group" data-i18n-aria-label="onboarding.edition.title"></div>
 
           <div class="home-play">
-            <button type="button" class="btn btn-play" id="btn-play"></button>
+            <button type="button" class="btn btn-ghost optional-mods-home" id="btn-optional-mods" data-i18n="onboarding.optionalMods.title"></button>
+            <div class="crash-note" id="crash-note" role="alert" hidden>
+              <p id="crash-note-text"></p>
+              <div class="crash-note-actions">
+                <button type="button" class="btn btn-ghost btn-small" id="btn-crash-collect" data-i18n="crash.collect"></button>
+                <button type="button" class="btn btn-ghost btn-small" id="btn-crash-dismiss" data-i18n="crash.dismiss"></button>
+              </div>
+            </div>
+            <div class="play-row">
+              <button type="button" class="btn btn-play" id="btn-play"></button>
+              <button type="button" class="btn-logs" id="btn-logs" data-i18n-aria-label="logs.open" data-i18n-title="logs.open">
+                <!-- terminal-fill from Bootstrap Icons (MIT) — see assets/ATTRIBUTION.md -->
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M0 3a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3zm9.5 5.5h-3a.5.5 0 0 0 0 1h3a.5.5 0 0 0 0-1zm-6.354-.354a.5.5 0 1 0 .708.708l2-2a.5.5 0 0 0 0-.708l-2-2a.5.5 0 1 0-.708.708L4.793 6.5 3.146 8.146z"/></svg>
+              </button>
+            </div>
             <div class="play-bar" id="play-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden>
               <div class="play-bar-fill" id="play-bar-fill"></div>
             </div>
@@ -396,8 +425,13 @@
 
           <dl class="home-meta">
             <div><dt data-i18n="main.status.minecraft"></dt><dd id="main-minecraft-version"></dd></div>
-            <div><dt data-i18n="main.status.modpack"></dt><dd id="main-installed-version"></dd></div>
+            <div><dt data-i18n="main.status.modpack"></dt><dd id="main-installed-version"></dd><button type="button" class="version-sync" id="btn-sync" data-i18n-aria-label="main.sync" aria-label="Sync modpack"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 3.5v3h-3M2.5 12.5v-3h3M13.25 6.4A5.5 5.5 0 0 0 3.3 4.8M2.75 9.6a5.5 5.5 0 0 0 9.95 1.6"/></svg></button></div>
             <div class="installation-path"><dt data-i18n="main.status.path"></dt><dd id="main-installation-path" dir="ltr"></dd></div>
+            <!-- Bottom right corner: hours in the edition being played, then the total. Filled by renderPlayTime(). -->
+            <div class="pt-line" id="main-playtime" data-i18n-aria-label="playtime.label">
+              <dt id="pt-edition-label" hidden></dt><dd id="pt-edition" hidden>—</dd>
+              <dt class="pt-total-label" data-i18n="playtime.total"></dt><dd class="pt-total" id="pt-total">—</dd>
+            </div>
           </dl>
         </div>
       </div>
@@ -444,7 +478,15 @@
           <button type="button" class="btn btn-ghost btn-small" id="settings-back" data-i18n="common.back"></button>
         </header>
 
+        <div class="settings-tabs" role="tablist" data-i18n-aria-label="settings.tabs">
+          <button type="button" role="tab" class="settings-tab" id="settings-tab-general" data-tab="general" aria-selected="true" aria-controls="settings-panel-general" data-i18n="settings.tab.general"></button>
+          <button type="button" role="tab" class="settings-tab" id="settings-tab-game" data-tab="game" aria-selected="false" aria-controls="settings-panel-game" tabindex="-1" data-i18n="settings.tab.game"></button>
+          <button type="button" role="tab" class="settings-tab" id="settings-tab-system" data-tab="system" aria-selected="false" aria-controls="settings-panel-system" tabindex="-1" data-i18n="settings.tab.system"></button>
+          <button type="button" role="tab" class="settings-tab" id="settings-tab-advanced" data-tab="advanced" aria-selected="false" aria-controls="settings-panel-advanced" tabindex="-1" data-i18n="settings.tab.advanced"></button>
+        </div>
+
         <div class="settings-scroll">
+          <div class="settings-panel" role="tabpanel" id="settings-panel-general" data-tab="general" aria-labelledby="settings-tab-general">
           <section class="settings-group">
             <h2 class="settings-group-title" data-i18n="settings.group.choices"></h2>
             <div class="setting-row">
@@ -475,6 +517,8 @@
             </div>
           </section>
 
+          </div>
+          <div class="settings-panel" role="tabpanel" id="settings-panel-game" data-tab="game" aria-labelledby="settings-tab-game" hidden>
           <section class="settings-group">
             <h2 class="settings-group-title" data-i18n="settings.group.game"></h2>
             <div class="setting-row">
@@ -521,8 +565,56 @@
             </div>
           </section>
 
-          <details class="settings-group advanced-settings">
-            <summary class="settings-group-title" data-i18n="settings.group.advanced"></summary>
+          </div>
+          <div class="settings-panel" role="tabpanel" id="settings-panel-system" data-tab="system" aria-labelledby="settings-tab-system" hidden>
+          <section class="settings-group updates-section" id="updates-section">
+            <h2 class="settings-group-title" data-i18n="updates.title"></h2>
+            <ul class="update-list" id="update-list"></ul>
+            <div class="update-progress" id="update-progress" hidden><div class="update-progress-fill" id="update-progress-fill"></div></div>
+            <p class="field-hint update-error" id="update-error" role="status" hidden></p>
+            <p class="field-hint"><span data-i18n="updates.lastCheck"></span> <span id="update-last-check"></span></p>
+            <div class="settings-actions">
+              <button type="button" class="btn btn-ghost" id="btn-check-updates" data-i18n="updates.check"></button>
+              <button type="button" class="btn btn-ghost" id="btn-install-launcher" data-i18n="updates.installNow" hidden></button>
+            </div>
+          </section>
+
+          <section class="settings-group" id="system-section">
+            <h2 class="settings-group-title" data-i18n="system.title"></h2>
+            <div class="check-row">
+              <input type="checkbox" id="set-start-with-system">
+              <label for="set-start-with-system" data-i18n="updates.startWithSystem"></label>
+            </div>
+            <p class="field-hint" data-i18n="updates.startHint"></p>
+            <div class="check-row">
+              <input type="checkbox" id="set-keep-background">
+              <label for="set-keep-background" data-i18n="updates.keepBackground"></label>
+            </div>
+            <p class="field-hint" data-i18n="updates.keepHint"></p>
+            <div class="field">
+              <label class="field-label" for="set-tray-mode" data-i18n="system.tray"></label>
+              <select id="set-tray-mode" class="select">
+                <option value="auto" data-i18n="system.tray.auto"></option>
+                <option value="always" data-i18n="system.tray.always"></option>
+                <option value="never" data-i18n="system.tray.never"></option>
+              </select>
+            </div>
+            <p class="field-hint" data-i18n="system.trayHint"></p>
+            <p class="field-hint" id="update-no-tray" data-i18n="updates.noTray" hidden></p>
+          </section>
+
+          <section class="settings-group" id="discord-section">
+            <h2 class="settings-group-title" data-i18n="system.discordTitle"></h2>
+            <div class="check-row">
+              <input type="checkbox" id="set-discord">
+              <label for="set-discord" data-i18n="system.discord"></label>
+            </div>
+            <p class="field-hint" data-i18n="system.discordHint"></p>
+          </section>
+          </div>
+          <div class="settings-panel" role="tabpanel" id="settings-panel-advanced" data-tab="advanced" aria-labelledby="settings-tab-advanced" hidden>
+          <section class="settings-group advanced-settings">
+            <h2 class="settings-group-title" data-i18n="settings.group.advanced"></h2>
             <div class="field field-inline">
               <label class="field-label" for="set-concurrency" data-i18n="settings.concurrency"></label>
               <input type="range" id="set-concurrency" min="1" max="16" step="1" value="6">
@@ -546,7 +638,8 @@
                 <dd data-i18n="settings.dataSourceFixtures"></dd>
               </div>
             </dl>
-          </details>
+          </section>
+          </div>
         </div>
 
         <footer class="panel-foot">

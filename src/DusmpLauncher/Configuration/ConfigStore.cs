@@ -223,6 +223,15 @@ public sealed partial class ConfigStore : IConfigStore
         config.Game ??= new GameSettings();
         config.OptionalMods ??= new Dictionary<string, bool>();
         config.SeenOptionalMods ??= new List<string>();
+        config.EditionLaunchers ??= new Dictionary<string, EditionLauncherChoice>();
+
+        // An install from when the launcher was one setting for every edition:
+        // that setting describes the edition it was last used with.
+        if (config.EditionLaunchers.Count == 0 && !config.FirstLaunch && !string.IsNullOrWhiteSpace(config.Edition))
+            config.EditionLaunchers[config.Edition.ToLowerInvariant()] = new EditionLauncherChoice
+            {
+                PlayMode = config.PlayMode, ExternalLauncherId = config.ExternalLauncherId, ExternalInstancePath = config.ExternalInstancePath,
+            };
 
         var game = config.Game;
 
@@ -231,6 +240,14 @@ public sealed partial class ConfigStore : IConfigStore
         game.JvmPreset = JvmPresets.IsKnown(game.JvmPreset)
             ? game.JvmPreset!.Trim().ToLowerInvariant()
             : null;
+
+        // Once only, so a player who picks 6 GB by hand afterwards keeps it.
+        if (config.PresetHeapRevision < 1)
+        {
+            if (game.JvmPreset == JvmPresets.Default && game.MaxRamMb == JvmPresets.FormerLowSixteenGbMaxRamMb)
+                game.MaxRamMb = JvmPresets.LowSixteenGbMaxRamMb;
+            config.PresetHeapRevision = 1;
+        }
 
         game.DownloadConcurrency = Math.Clamp(game.DownloadConcurrency, 1, 16);
 
@@ -293,6 +310,9 @@ public sealed partial class ConfigStore : IConfigStore
 
             if (OperatingSystem.IsLinux())
                 return LinuxPhysicalMemoryMb();
+
+            if (OperatingSystem.IsMacOS())
+                return MacPhysicalMemoryMb();
         }
         catch (Exception ex) when (ex is IOException
                                      or UnauthorizedAccessException
@@ -409,6 +429,18 @@ public sealed partial class ConfigStore : IConfigStore
             // A leftover temp file is harmless: the next save recreates it with
             // FileMode.Create. Nothing useful to do, and nothing to report.
         }
+    }
+
+    private static long MacPhysicalMemoryMb()
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("/usr/sbin/sysctl") { UseShellExecute = false, RedirectStandardOutput = true };
+        start.ArgumentList.Add("-n");
+        start.ArgumentList.Add("hw.memsize");
+        using var process = System.Diagnostics.Process.Start(start);
+        if (process is null) return 0;
+        var text = process.StandardOutput.ReadToEnd().Trim();
+        process.WaitForExit(3000);
+        return long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var bytes) ? bytes / (1024 * 1024) : 0;
     }
 
     private static long LinuxPhysicalMemoryMb()

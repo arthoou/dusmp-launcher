@@ -1,0 +1,5 @@
+DUSMP Launcher 1.3.5
+
+- Cada edição agora pode usar um launcher diferente: por exemplo, o DUSMP Launcher no Islands e um launcher externo no Pre-DUSMP.
+- A primeira configuração pergunta qual launcher usar em cada edição.
+- Ao abrir uma edição que ainda não tem launcher escolhido, o DUSMP pergunta qual usar.

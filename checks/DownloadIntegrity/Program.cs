@@ -21,6 +21,14 @@ try
     var wrongVersion = Encoding.UTF8.GetBytes("outra versao do mesmo mod, servida por um espelho");
     var wantedSha = Convert.ToHexString(SHA256.HashData(wanted)).ToLowerInvariant();
 
+    CheckMinecraftDetection();
+    CheckEditionLauncherMigration();
+    CheckCrashDiagnosis(root);
+    await CheckExternalProfilesPerEdition(root);
+    CheckBackgroundPieces(root);
+    CheckConfigRepair(root);
+    CheckGameLogReader(root);
+
     // 1. A mirror that serves a different build is refused outright.
     var target = Path.Combine(root, "mods", "exemplo.jar");
     var onlyWrong = await RunAsync(new[] { "https://espelho.invalido/errado.jar" },
@@ -268,6 +276,220 @@ static async Task<DownloadResult> RunAsync(string[] _, Func<string, HttpResponse
 }
 
 static void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); }
+
+static void CheckCrashDiagnosis(string root)
+{
+    Check(CrashDiagnosis.Classify("java.lang.VirtualMachineError: Out of space in CodeCache for adapters") == CrashDiagnosis.CodeCache, "CodeCache fatal");
+    Check(CrashDiagnosis.Classify("[warning][codecache] CodeCache is full. Compiler has been disabled.") == CrashDiagnosis.CodeCache, "Aviso de CodeCache cheio");
+    Check(CrashDiagnosis.Classify("CodeHeap 'non-nmethods' is full. Compiler has been disabled") == CrashDiagnosis.CodeCache, "Segmento cheio");
+    Check(CrashDiagnosis.Classify("java.lang.OutOfMemoryError: Java heap space") == CrashDiagnosis.JavaHeap, "Heap nao e code cache");
+    Check(CrashDiagnosis.Classify("# There is insufficient memory for the Java Runtime Environment to continue.\n# Native memory allocation (mmap) failed") == CrashDiagnosis.NativeMemory, "Memoria nativa");
+    Check(CrashDiagnosis.Classify("CodeCache is full\njava.lang.OutOfMemoryError: Java heap space") == CrashDiagnosis.JavaHeap, "Erro fatal vence o aviso");
+    Check(CrashDiagnosis.Classify("java.lang.NullPointerException") is null, "Outros crashes nao tem diagnostico");
+
+    var game = Path.Combine(root, "crash-game");
+    Directory.CreateDirectory(Path.Combine(game, "crash-reports"));
+    var old = Path.Combine(game, "crash-reports", "old.txt");
+    var fresh = Path.Combine(game, "crash-reports", "new.txt");
+    File.WriteAllText(old, "Out of space in CodeCache");
+    File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddHours(-1));
+    File.WriteAllText(fresh, "java.lang.NullPointerException");
+    var evidence = CrashDiagnosis.EvidenceFiles(game, null, DateTime.UtcNow.AddMinutes(-1));
+    Check(evidence.Count == 1 && evidence[0] == fresh, "Crash antigo nao pode ser atribuido a esta sessao");
+    Check(CrashDiagnosis.ClassifyFiles(evidence) is null, "So a evidencia desta sessao conta");
+
+    const string jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc123DEF";
+    var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    File.WriteAllText(fresh, $"Out of space in CodeCache\n--accessToken {jwt}\n--uuid abc-def\nSteve joined\n{home}/x");
+    var zipPath = CrashDiagnosis.CreateBundle(new[] { fresh }, Path.Combine(root, "bundles"), "Steve");
+    using var zip = System.IO.Compression.ZipFile.OpenRead(zipPath);
+    using var reader = new StreamReader(zip.Entries.Single().Open());
+    var bundled = reader.ReadToEnd();
+    Check(bundled.Contains("Out of space in CodeCache"), "O erro precisa estar no pacote");
+    Check(!bundled.Contains(jwt) && !bundled.Contains("abc-def") && !bundled.Contains("Steve") && !bundled.Contains(home), "Sem token, uuid, nome ou pasta pessoal");
+    Check(File.ReadAllText(fresh).Contains("Steve"), "O crash report original fica intacto");
+}
+
+static async Task CheckExternalProfilesPerEdition(string root)
+{
+    var home = Path.Combine(root, "profiles-home");
+    var prism = Path.Combine(home, "prism");
+    var bin = Path.Combine(home, "bin");
+    Directory.CreateDirectory(prism);
+    Directory.CreateDirectory(bin);
+    var executable = Path.Combine(bin, OperatingSystem.IsWindows() ? "prismlauncher.exe" : "prismlauncher");
+    File.WriteAllText(executable, "");
+    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    var data = Path.Combine(home, "data");
+    var environment = new ExternalLauncherEnvironment(OperatingSystem.IsWindows(), home, data, Path.Combine(home, "config"), data, data,
+        Array.Empty<string>(), new[] { bin }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>());
+    var previous = Environment.GetEnvironmentVariable("DUSMP_LAUNCHER_HOME");
+    Environment.SetEnvironmentVariable("DUSMP_LAUNCHER_HOME", Path.Combine(home, "launcher"));
+    try
+    {
+        var paths = LauncherPaths.Resolve();
+        paths.EnsureCreated();
+        var islands = new ExternalLauncherManager(paths.ForEdition("islands"), environment);
+        var pre = new ExternalLauncherManager(paths.ForEdition("pre-dusmp"), environment);
+        var a = await islands.CreateOrSelectMmcAsync("prism", prism, new ModpackManifest { Version = "1.0.0", Minecraft = "1.21.1", Loader = "neoforge", LoaderVersion = "21.1.248" }, profileName: "DUSMP Islands");
+        var b = await pre.CreateOrSelectMmcAsync("prism", prism, new ModpackManifest { Version = "2.0.0", Minecraft = "1.21.11", Loader = "neoforge", LoaderVersion = "21.11.1" }, profileName: "Pre-DUSMP");
+        Check(a.InstancePath != b.InstancePath, "Cada edicao precisa da sua pasta");
+        Check(a.Edition == "islands" && b.Edition == "pre-dusmp", "O perfil registra a edicao");
+        Check(File.ReadAllText(Path.Combine(b.InstancePath, "instance.cfg")).Contains("name=Pre-DUSMP"), "O nome aparece no launcher");
+        Check(File.ReadAllText(Path.Combine(b.InstancePath, "mmc-pack.json")).Contains("1.21.11"), "O perfil usa a versao da propria edicao");
+        Check(!File.ReadAllText(Path.Combine(a.InstancePath, "mmc-pack.json")).Contains("1.21.11"), "A outra edicao nao pode ser tocada");
+        var again = await pre.CreateOrSelectMmcAsync("prism", prism, new ModpackManifest { Version = "2.0.1", Minecraft = "1.21.11", Loader = "neoforge", LoaderVersion = "21.11.1" });
+        Check(again.InstancePath == b.InstancePath && again.Id == b.Id, "Repetir nao cria outro perfil");
+
+        var shared = Path.Combine(home, "modrinth-profile");
+        Directory.CreateDirectory(shared);
+        var registry = Path.Combine(paths.Root, "installations.json");
+        var records = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(registry))!.AsArray();
+        records.Add(System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(new { id = "m", launcher = "modrinth", platform = "linux", instancePath = shared, managed = true, modpackVersion = "1.0.0", registeredAt = DateTimeOffset.UtcNow, managedFiles = Array.Empty<string>(), edition = "islands" })));
+        File.WriteAllText(registry, records.ToJsonString());
+        var refused = false;
+        try { await pre.SelectExistingProfileAsync("modrinth", shared, new ModpackManifest { Version = "2.0.0", Minecraft = "1.21.11", Loader = "neoforge" }, CancellationToken.None); }
+        catch (DusmpLauncher.Core.LauncherException ex) { refused = ex.ErrorKey == "error.external.profileOtherEdition"; }
+        Check(refused, "Perfil de outra edicao deve ser recusado");
+    }
+    finally { Environment.SetEnvironmentVariable("DUSMP_LAUNCHER_HOME", previous); }
+}
+
+static void CheckEditionLauncherMigration()
+{
+    var legacy = new LauncherConfig { FirstLaunch = false, Edition = "islands", PlayMode = "external", ExternalLauncherId = "prism", ExternalInstancePath = "/x" };
+    ConfigStore.Normalize(legacy);
+    Check(legacy.EditionLaunchers["islands"].PlayMode == "external" && legacy.EditionLaunchers["islands"].ExternalLauncherId == "prism", "A escolha antiga pertence a edicao em uso");
+    Check(!legacy.EditionLaunchers.ContainsKey("pre-dusmp"), "A outra edicao ainda precisa ser perguntada");
+    var fresh = new LauncherConfig { FirstLaunch = true };
+    ConfigStore.Normalize(fresh);
+    Check(fresh.EditionLaunchers.Count == 0, "Primeira instalacao nao herda nada");
+}
+
+static void CheckBackgroundPieces(string root)
+{
+    var config = Path.Combine(root, "autostart-config");
+    var autostart = new DusmpLauncher.Background.AutostartManager(config);
+    if (!OperatingSystem.IsWindows())
+    {
+        autostart.Apply(true, "/opt/du$mp 100%/DusmpLauncher", "/opt/icon.png");
+        var entry = File.ReadAllText(Path.Combine(config, "autostart", "dusmp-launcher.desktop"));
+        Check(autostart.IsEnabled() && entry.Contains("--background"), "O autostart deve iniciar em segundo plano");
+        Check(entry.Contains(@"Exec=""/opt/du\\$mp 100%%/DusmpLauncher"" --background"), "O caminho deve ser escapado no Exec");
+        Check(entry.Contains("X-GNOME-Autostart-enabled=true"), "O GNOME precisa da chave de autostart");
+        autostart.Apply(false, "/opt/x", null);
+        Check(!autostart.IsEnabled(), "Desligar deve remover a entrada");
+    }
+
+    var status = new DusmpLauncher.Background.UpdateStatusStore(root);
+    Check(status.Read().LastCheck is null, "Sem arquivo o status comeca vazio");
+    status.Change(s => s with { ErrorKey = "x" });
+    Check(status.Read().ErrorKey == "x", "O status deve persistir");
+    File.WriteAllText(Path.Combine(root, "status.json"), "{quebrado");
+    Check(status.Read().ErrorKey is null, "Status corrompido nao pode derrubar nada");
+
+    string Key(Exception e) => DusmpLauncher.Background.UpdateErrors.Classify(e);
+    Check(Key(new IOException("Downloaded file SHA-256 does not match the manifest.")) == DusmpLauncher.Background.UpdateErrors.Integrity, "Hash errado e integridade");
+    Check(Key(new IOException("The response ended prematurely")) == DusmpLauncher.Background.UpdateErrors.Interrupted, "Conexao cortada e interrupcao");
+    Check(Key(new IOException("No space left on device")) == DusmpLauncher.Background.UpdateErrors.Disk, "Disco cheio tem mensagem propria");
+    Check(Key(new UnauthorizedAccessException()) == DusmpLauncher.Background.UpdateErrors.Permission, "Sem permissao tem mensagem propria");
+    Check(Key(new DusmpLauncher.Core.LauncherException("error.game.running")) == DusmpLauncher.Background.UpdateErrors.InUse, "Jogo aberto tem mensagem propria");
+    Check(!DusmpLauncher.Background.UpdateErrors.NeedsAttention(DusmpLauncher.Background.UpdateErrors.Offline), "Sem internet nao interrompe o jogador");
+}
+
+// Only the game blocks a sync: any other Java program on the machine must not.
+static void CheckMinecraftDetection()
+{
+    foreach (var game in new[]
+    {
+        "java -cp a.jar net.minecraft.client.main.Main --username X",
+        "java -cp a.jar cpw.mods.bootstraplauncher.BootstrapLauncher --launchTarget neoforgeclient",
+        "javaw -cp a.jar net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "java -cp NewLaunch.jar org.prismlauncher.EntryPoint",
+        "java -cp custom.jar my.Wrapper --accessToken x --assetsDir y",
+    }) Check(MinecraftProcesses.IsMinecraft(game), "Deve contar como jogo: " + game);
+
+    foreach (var other in new[]
+    {
+        "java -cp gradle.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.1.1",
+        "java -jar plantuml.jar",
+        "java -jar server.jar nogui",
+        "java -cp a.jar cpw.mods.bootstraplauncher.BootstrapLauncher --launchTarget neoforgeserver",
+        "java -cp a.jar cpw.mods.bootstraplauncher.BootstrapLauncher --launchTarget forgeserver",
+    }) Check(!MinecraftProcesses.IsMinecraft(other), "Nao deve bloquear a sincronizacao: " + other);
+
+    using var self = System.Diagnostics.Process.GetCurrentProcess();
+    Check(!string.IsNullOrEmpty(MinecraftProcesses.ReadCommandLine(self)), "A linha de comando de um processo vivo deve ser lida");
+}
+
+// A config holding nothing kills the game at mod construction; one holding
+// anything else belongs to the player and must survive.
+static void CheckConfigRepair(string root)
+{
+    var game = Path.Combine(root, "repair");
+    void Write(string relative, string text)
+    {
+        var path = Path.Combine(game, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+    }
+    Write("config/rogues/tweaks.json", "null");
+    Write("config/spell_engine/fallback.json", "");
+    Write("config/a/spaces.json5", " \n null\n");
+    Write("config/keep/object.json", "{}");
+    Write("config/keep/array.json", "[]");
+    Write("config/keep/players.txt", "");
+    Write("options.json", "null");
+
+    var removed = ConfigRepair.RemoveEmptyJson(game);
+    Check(removed.Count == 3, "Exatamente os tres configs vazios devem sair");
+    Check(!File.Exists(Path.Combine(game, "config/rogues/tweaks.json")), "Um config com null deve sair");
+    Check(!File.Exists(Path.Combine(game, "config/spell_engine/fallback.json")), "Um config vazio deve sair");
+    Check(File.Exists(Path.Combine(game, "config/keep/object.json")), "Um config com conteudo deve ficar");
+    Check(File.Exists(Path.Combine(game, "config/keep/array.json")), "Um array vazio ainda e conteudo");
+    Check(File.Exists(Path.Combine(game, "config/keep/players.txt")), "So JSON pode ser removido");
+    Check(File.Exists(Path.Combine(game, "options.json")), "Nada fora de config/ pode ser removido");
+    Check(ConfigRepair.RemoveEmptyJson(Path.Combine(root, "nao-existe")).Count == 0, "Sem config/ nao ha o que fazer");
+}
+
+static void CheckGameLogReader(string root)
+{
+    var logs = Path.Combine(root, "game-logs");
+    Directory.CreateDirectory(logs);
+    Check(GameLogReader.Read(logs, null, 0).File is null, "Sem log nao ha arquivo");
+
+    var path = Path.Combine(logs, "game-20260101-100000.log");
+    const string token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123";
+    File.WriteAllText(path, $"[launcher] token {token}\n" +
+        "<log4j:Event logger=\"net.Foo\" timestamp=\"1700000000000\" level=\"ERROR\" thread=\"main\">\n" +
+        "  <log4j:Message><![CDATA[deu ruim]]></log4j:Message>\n" +
+        "  <log4j:Throwable><![CDATA[java.lang.Boom\n\tat X]]></log4j:Throwable>\n" +
+        "</log4j:Event>\n");
+
+    var first = GameLogReader.Read(logs, null, 0);
+    Check(first.Reset && first.File == Path.GetFileName(path), "A primeira leitura comeca uma sessao");
+    Check(!first.Text.Contains(token) && !first.Text.Contains("eyJ"), "Token nao pode aparecer no log");
+    Check(first.Text.Contains("[main/ERROR] [net.Foo]: deu ruim"), "O evento XML deve virar uma linha legivel");
+    Check(first.Text.Contains("java.lang.Boom") && !first.Text.Contains("log4j:"), "O stack trace fica, o XML sai");
+
+    // An event still being written waits for its end instead of showing half.
+    var partial = "<log4j:Event logger=\"net.Bar\" timestamp=\"1700000001000\" level=\"INFO\" thread=\"t\">\n  <log4j:Message><![CDATA[inteiro]]></log4j:Message>\n";
+    File.AppendAllText(path, partial);
+    var waiting = GameLogReader.Read(logs, first.File, first.Offset);
+    Check(!waiting.Reset && waiting.Text.Length == 0 && waiting.Offset == first.Offset, "Evento incompleto deve esperar");
+    File.AppendAllText(path, "</log4j:Event>\n[stderr] solta\n");
+    var done = GameLogReader.Read(logs, waiting.File, waiting.Offset);
+    Check(done.Text.Contains("[t/INFO] [net.Bar]: inteiro") && done.Text.Contains("[stderr] solta"), "O evento completo deve sair inteiro");
+
+    // Rotation restarts the same file; a new session is a new file.
+    File.WriteAllText(path, "nova parte\n");
+    Check(GameLogReader.Read(logs, done.File, done.Offset).Text.Contains("nova parte"), "Arquivo rotacionado deve ser lido do inicio");
+    var next = Path.Combine(logs, "game-20260101-110000.log");
+    File.WriteAllText(next, "outra sessao\n");
+    File.SetLastWriteTimeUtc(next, DateTime.UtcNow.AddMinutes(1));
+    var other = GameLogReader.Read(logs, Path.GetFileName(path), 3);
+    Check(other.Reset && other.Text.Contains("outra sessao"), "Uma sessao nova troca o conteudo");
+}
 // Um jar minimo com o mods.toml que o NeoForge le. As dependencias vem ANTES do
 // bloco [[mods]] de proposito: e o arranjo que fazia o id do mod ser lido errado.
 static void Jar(string path, string modId, string range)

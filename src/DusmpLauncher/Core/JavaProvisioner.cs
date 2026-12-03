@@ -299,9 +299,28 @@ public sealed class JavaProvisioner
 
     private static RulesEvaluatorContext RulesContext() => new(LauncherOSRule.Current);
 
+    private static string? FindMacJava()
+    {
+        try
+        {
+            var start = new ProcessStartInfo("/usr/libexec/java_home") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            using var process = Process.Start(start);
+            if (process is null) return null;
+            var home = process.StandardOutput.ReadToEnd().Trim();
+            process.StandardError.ReadToEnd();
+            if (!process.WaitForExit(3000) || process.ExitCode != 0 || string.IsNullOrWhiteSpace(home)) return null;
+            var java = Path.Combine(home, "bin", "java");
+            return File.Exists(java) ? java : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
     private static Task<string?> FindOnPathAsync(CancellationToken ct) => Task.Run(() =>
     {
         ct.ThrowIfCancellationRequested();
+        // On a Mac /usr/bin/java exists without any Java behind it, and running it opens a dialog
+        // offering to install one. java_home says whether a real JDK is there without that.
+        if (OperatingSystem.IsMacOS()) return FindMacJava();
         var executable = OperatingSystem.IsWindows() ? "where.exe" : "/bin/sh";
         var args = OperatingSystem.IsWindows() ? "java.exe" : "-lc \"command -v java\"";
         try

@@ -32,6 +32,12 @@ public sealed class LauncherConfig
     [JsonPropertyName("externalLauncherId")] public string? ExternalLauncherId { get; set; }
     [JsonPropertyName("externalInstancePath")] public string? ExternalInstancePath { get; set; }
 
+    /// <summary>
+    /// How each edition is played, by edition id. The three fields above always
+    /// hold the current edition's choice; this keeps the others while they are away.
+    /// </summary>
+    [JsonPropertyName("editionLaunchers")] public Dictionary<string, EditionLauncherChoice> EditionLaunchers { get; set; } = new();
+
     /// <summary>Last offline username, so the field comes pre-filled.</summary>
     [JsonPropertyName("offlineUsername")] public string? OfflineUsername { get; set; }
 
@@ -50,10 +56,40 @@ public sealed class LauncherConfig
     /// <summary>Modpack version currently installed on disk, or null for a fresh install.</summary>
     [JsonPropertyName("installedModpackVersion")] public string? InstalledModpackVersion { get; set; }
 
+    [JsonPropertyName("performanceProfileRevision")] public int PerformanceProfileRevision { get; set; }
+
+    [JsonPropertyName("performanceProfileGeneration")] public int PerformanceProfileGeneration { get; set; }
+    [JsonPropertyName("performanceProfileApplied")] public Dictionary<string, int> PerformanceProfileApplied { get; set; } = new();
+
     [JsonPropertyName("game")] public GameSettings Game { get; set; } = new();
+
+    /// <summary>Which one-time corrections to preset heap sizes have been applied.</summary>
+    [JsonPropertyName("presetHeapRevision")] public int PresetHeapRevision { get; set; }
+
+    /// <summary>Start the background agent when the user signs in.</summary>
+    [JsonPropertyName("startWithSystem")] public bool StartWithSystem { get; set; } = true;
+
+    /// <summary>Leave the agent and its tray icon running after the window closes.</summary>
+    [JsonPropertyName("keepInBackground")] public bool KeepInBackground { get; set; } = true;
+
+    /// <summary>
+    /// When the background agent shows its tray icon: "auto" only for players using an
+    /// external launcher (the DUSMP launcher itself needs no icon), "always" or "never".
+    /// </summary>
+    [JsonPropertyName("trayIcon")] public string TrayIcon { get; set; } = "auto";
+
+    /// <summary>Show what the player is doing on their Discord profile, from the background agent.</summary>
+    [JsonPropertyName("discordPresence")] public bool DiscordPresence { get; set; } = true;
 
     /// <summary>Config schema version, so future migrations have something to branch on.</summary>
     [JsonPropertyName("schemaVersion")] public int SchemaVersion { get; set; } = 1;
+}
+
+public sealed class EditionLauncherChoice
+{
+    [JsonPropertyName("playMode")] public string PlayMode { get; set; } = "dusmp";
+    [JsonPropertyName("externalLauncherId")] public string? ExternalLauncherId { get; set; }
+    [JsonPropertyName("externalInstancePath")] public string? ExternalInstancePath { get; set; }
 }
 
 public sealed class GameSettings
@@ -80,6 +116,9 @@ public sealed class GameSettings
     [JsonPropertyName("closeOnLaunch")] public bool CloseOnLaunch { get; set; }
 
     /// <summary>Join the pack's server straight from the Play button.</summary>
+
+    /// <summary>Set after this computer crashed with a full code cache; see <see cref="JvmPresets"/>.</summary>
+    [JsonPropertyName("codeCacheRelief")] public bool CodeCacheRelief { get; set; }
 
     /// <summary>Parallel download slots. Clamped to 1..16 on load.</summary>
     [JsonPropertyName("downloadConcurrency")] public int DownloadConcurrency { get; set; } = 6;

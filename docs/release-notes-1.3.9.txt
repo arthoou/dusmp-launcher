@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.9
+
+- Configuração padrão do Distant Horizons em todos os perfis (Islands, Público e qualquer preset: Básico 8 GB, Básico 16 GB, Padrão). Quando o perfil tem o Distant Horizons ligado, o launcher aplica a config padrão uma vez, guardando uma cópia da que existia em .dusmp-profile-backups.
+- Ao marcar o Distant Horizons na lista de mods opcionais, a config padrão sobrescreve a atual (com cópia de segurança).

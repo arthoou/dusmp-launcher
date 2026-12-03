@@ -37,16 +37,31 @@ public static class BridgeProtocol
         public const string ToggleOptionalMod = "toggleOptionalMod";
         public const string FinishOnboarding = "finishOnboarding";
         public const string SetPlayMode = "setPlayMode";
+        public const string SetEditionLaunchers = "setEditionLaunchers";
         public const string GetExternalLaunchers = "getExternalLaunchers";
         public const string SelectExternalLauncher = "selectExternalLauncher";
         public const string StartGame = "startGame";
         public const string StopGame = "stopGame";
+        public const string SyncNow = "syncNow";
+        public const string CollectCrashLogs = "collectCrashLogs";
+        public const string DismissCrashDiagnosis = "dismissCrashDiagnosis";
+
+        /// <summary>The updates section of the settings.</summary>
+        public const string GetUpdateOverview = "getUpdateOverview";
+        public const string GetPlayTime = "getPlayTime";
+        public const string CheckUpdatesNow = "checkUpdatesNow";
+        public const string InstallLauncherUpdate = "installLauncherUpdate";
+        public const string SetBackgroundOptions = "setBackgroundOptions";
         public const string OpenSettings = "openSettings";
         public const string GetSettings = "getSettings";
         public const string SaveSettings = "saveSettings";
         public const string RepairInstallation = "repairInstallation";
         public const string ResetInstallation = "resetInstallation";
         public const string OpenSkinWindow = "openSkinWindow";
+
+        /// <summary>The window that shows the game's output, and the output itself.</summary>
+        public const string OpenLogsWindow = "openLogsWindow";
+        public const string GetGameLog = "getGameLog";
 
         /// <summary>Accounts the player has signed in with, for the account drawer.</summary>
         public const string ListAccounts = "listAccounts";
@@ -87,6 +102,7 @@ public static class BridgeProtocol
         public const string DeviceCode = "deviceCode";
         public const string GameState = "gameState";
         public const string Notice = "notice";
+        public const string OpenSettings = "openSettings";
         public const string Log = "log";
     }
 
@@ -99,6 +115,7 @@ public static class BridgeProtocol
         public const string OnboardingAccount = "onboarding-account";
         public const string OnboardingEdition = "onboarding-edition";
         public const string OnboardingPlayMode = "onboarding-play-mode";
+        public const string OnboardingLaunchers = "onboarding-launchers";
         public const string OnboardingExternalLauncher = "onboarding-external-launcher";
         public const string OnboardingCountry = "onboarding-country";
         public const string OnboardingOptionalMods = "onboarding-optional-mods";
@@ -111,7 +128,7 @@ public static class BridgeProtocol
         /// <summary>The steps of the first-run setup, in the order they are shown.</summary>
         public static readonly string[] Onboarding =
         {
-            OnboardingLanguage, OnboardingDevice, OnboardingPlayMode, OnboardingExternalLauncher,
+            OnboardingLanguage, OnboardingDevice, OnboardingPlayMode, OnboardingLaunchers, OnboardingExternalLauncher,
             OnboardingAccount, OnboardingCountry, OnboardingEdition, OnboardingOptionalMods,
         };
     }

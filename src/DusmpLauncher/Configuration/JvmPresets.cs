@@ -12,6 +12,10 @@ public static class JvmPresets
     public const string Low8Gb = "low8gb";
     public const string Default = "default";
     public const string Smooth = "smooth";
+    public const string Standard = "standard";
+    public const int ProfileRevision = 1;
+    public const int LowSixteenGbMaxRamMb = 8192;
+    public const int FormerLowSixteenGbMaxRamMb = 6144;
 
     private static readonly HashSet<string> CollectorOptions = new(StringComparer.Ordinal)
     {
@@ -30,7 +34,7 @@ public static class JvmPresets
         "ZStatisticsInterval", "SoftMaxHeapSize",
     };
 
-    public static bool IsKnown(string? id) => Normalize(id) is Low8Gb or Default or Smooth;
+    public static bool IsKnown(string? id) => Normalize(id) is Low8Gb or Default or Smooth or Standard;
 
     /// <summary>Applies a chosen preset without discarding unrelated custom arguments.</summary>
     public static void Apply(GameSettings settings, string id)
@@ -38,12 +42,13 @@ public static class JvmPresets
         ArgumentNullException.ThrowIfNull(settings);
         var preset = RequireKnown(id);
         settings.JvmPreset = preset;
-        settings.MinRamMb = preset == Smooth ? 2048 : 1024;
+        settings.MinRamMb = preset is Smooth or Standard ? 2048 : 1024;
         settings.MaxRamMb = preset switch
         {
             Low8Gb => 4096,
             Smooth => 10240,
-            _ => 6144,
+            // 6 GB caused unstable crashes under Windows 11 memory management.
+            _ => LowSixteenGbMaxRamMb,
         };
     }
 
@@ -52,7 +57,7 @@ public static class JvmPresets
     /// MLaunchOption's memory fields, and the preset owns collector selection.
     /// Legacy configurations without a preset retain their original arguments.
     /// </summary>
-    public static IReadOnlyList<string> BuildArguments(GameSettings settings)
+    public static IReadOnlyList<string> BuildArguments(GameSettings settings, bool useLowMemoryTuning = true)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var custom = string.IsNullOrWhiteSpace(settings.ExtraJvmArgs)
@@ -61,10 +66,10 @@ public static class JvmPresets
                 .Where(token => !string.IsNullOrWhiteSpace(token)).ToArray();
 
         if (string.IsNullOrWhiteSpace(settings.JvmPreset))
-            return custom;
+            return WithCodeCacheRelief(custom, custom, settings);
 
         var preset = RequireKnown(settings.JvmPreset);
-        var arguments = custom.Where(argument => !ConflictsWithPreset(argument, preset)).ToList();
+        var arguments = custom.Where(argument => !ConflictsWithPreset(argument, preset, useLowMemoryTuning)).ToList();
         if (preset == Smooth)
         {
             arguments.Add("-XX:+UseZGC");
@@ -73,11 +78,42 @@ public static class JvmPresets
         else
         {
             arguments.Add("-XX:+UseG1GC");
+            if (preset == Low8Gb && useLowMemoryTuning)
+            {
+                arguments.Add("-XX:-ClassUnloadingWithConcurrentMark");
+                arguments.Add("-XX:MinHeapFreeRatio=10");
+                arguments.Add("-XX:MaxHeapFreeRatio=20");
+                arguments.Add("-XX:G1PeriodicGCInterval=30000");
+            }
         }
-        return arguments;
+        return WithCodeCacheRelief(arguments, custom, settings);
     }
 
-    private static bool ConflictsWithPreset(string argument, string preset)
+    /// <summary>
+    /// Only for a computer that has already crashed this way, since it is not
+    /// proven on low-end machines. The adapters named in that crash live in the
+    /// small non-nmethods segment, which raising the total alone leaves at 7 MB.
+    /// The heap is not touched, and anything the player set themselves wins.
+    /// PrintCodeCache records at exit which segment filled.
+    /// </summary>
+    private static IReadOnlyList<string> WithCodeCacheRelief(IReadOnlyList<string> arguments, IReadOnlyList<string> custom, GameSettings settings)
+    {
+        if (!settings.CodeCacheRelief) return arguments;
+        var result = arguments.ToList();
+        if (!custom.Any(IsCodeCacheSetting))
+        {
+            result.Add("-XX:ReservedCodeCacheSize=512m");
+            result.Add("-XX:NonNMethodCodeHeapSize=32m");
+        }
+        if (!custom.Any(x => x.EndsWith("PrintCodeCache", StringComparison.Ordinal))) result.Add("-XX:+PrintCodeCache");
+        return result;
+    }
+
+    private static bool IsCodeCacheSetting(string argument) =>
+        argument.Contains("CodeCache", StringComparison.Ordinal) && !argument.EndsWith("PrintCodeCache", StringComparison.Ordinal)
+        || argument.Contains("CodeHeapSize", StringComparison.Ordinal);
+
+    private static bool ConflictsWithPreset(string argument, string preset, bool useLowMemoryTuning)
     {
         if (argument.StartsWith("-Xms", StringComparison.Ordinal)
             || argument.StartsWith("-Xmx", StringComparison.Ordinal))
@@ -90,7 +126,8 @@ public static class JvmPresets
         var equals = name.IndexOf('=');
         if (equals >= 0) name = name[..equals];
 
-        return CollectorOptions.Contains(name)
+        return (name is "ClassUnloadingWithConcurrentMark" or "MinHeapFreeRatio" or "MaxHeapFreeRatio" or "G1PeriodicGCInterval" or "G1PeriodicGCInvokesConcurrent" && (preset == Standard || preset == Low8Gb && useLowMemoryTuning))
+            || CollectorOptions.Contains(name)
             || name is "InitialHeapSize" or "MinHeapSize" or "MaxHeapSize"
             || (preset == Smooth && name.StartsWith("G1", StringComparison.Ordinal))
             || (preset != Smooth && ZgcOptions.Contains(name));
@@ -101,7 +138,7 @@ public static class JvmPresets
     private static string RequireKnown(string? id)
     {
         var preset = Normalize(id);
-        if (preset is not (Low8Gb or Default or Smooth))
+        if (preset is not (Low8Gb or Default or Smooth or Standard))
             throw new ArgumentException("Unknown JVM device preset.", nameof(id));
         return preset;
     }

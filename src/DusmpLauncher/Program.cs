@@ -1,4 +1,5 @@
 using DusmpLauncher.Authentication;
+using DusmpLauncher.Background;
 using DusmpLauncher.Bridge;
 using DusmpLauncher.Configuration;
 using DusmpLauncher.Core;
@@ -54,7 +55,22 @@ public static class Program
             LauncherUpdateService.EnsureNoLinks(updateRoot);
             var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot identify the launcher executable.");
             if (UpdateTransaction.RecoverAsync(executable, updateRoot).GetAwaiter().GetResult()) return 0;
-            using var instance = UpdateProcessLock.TryAcquire(Path.Combine(updateRoot, "instance.lock"));
+            // The macOS helper starts the new app with this and waits for the answer.
+            var macConfirm = Array.IndexOf(args, MacBundleUpdate.ConfirmArgument) is var at and >= 0 && at + 1 < args.Length ? args[at + 1] : null;
+            MacBundleUpdate.CleanupStale(executable);
+            if (OperatingSystem.IsMacOS()) MacBundleUpdate.CleanupStaging(updateRoot, LauncherCore.LauncherVersion);
+
+            if (args.Contains("--background", StringComparer.Ordinal))
+                return BackgroundAgent.Run(paths, updateRoot, executable,
+                    args.Length == 4 && args[0] == "--confirm-launcher-update" ? args[1] : null,
+                    args.Length == 4 && args[0] == "--confirm-launcher-update" ? args[2] : null,
+                    macConfirm);
+
+            // A window is already open: bring it forward instead of starting another.
+            var opensSettings = args.Contains("--open-settings", StringComparer.Ordinal);
+            if (LocalChannel.Send(LocalChannel.WindowName(paths), opensSettings ? "settings" : "focus", 500) is not null) return 0;
+
+            using var instance = AcquireWindowLock(paths, updateRoot);
             if (instance is null)
             {
                 Console.Error.WriteLine("DUSMP Launcher is already running.");
@@ -65,8 +81,7 @@ public static class Program
             using var http = CreateHttpClient();
 
             var config = new ConfigStore(paths);
-            // Development assemblies cannot be replaced by swapping just their apphost.
-            using var updates = typeof(Program).Assembly.Location.Length == 0 && !ApiEndpoints.UseFixtures()
+            using var updates = CanSelfUpdate(executable)
                 ? new LauncherUpdateService(config, updateRoot, executable, LauncherCore.LauncherVersion) : null;
             var languages = new LanguageManager();
 
@@ -127,7 +142,43 @@ public static class Program
 
             var host = new UiHost(core, languages);
             if (updates is not null) updates.ExitRequested += host.Close;
+
+            var background = updates is null ? null : new BackgroundIntegration(paths, updateRoot, executable);
+            if (updates is not null)
+            {
+                updates.HandoffStarting += background!.ReleaseExecutable;
+                var status = new UpdateStatusStore(updateRoot);
+                core.AttachUpdateManager(background, status, new UpdateCoordinator(updateRoot, connectivity, updates, status,
+                    core.VerifyManagedInstallationsAsync, LauncherCore.LauncherVersion));
+            }
+            if (background is not null)
+            {
+                host.FocusChanged += background.WindowFocusChanged;
+                host.UiInitialized += () => background.WindowFocusChanged(true);
+            }
+            using var windowChannel = LocalChannel.Serve(LocalChannel.WindowName(paths), command =>
+            {
+                switch (command)
+                {
+                    case "focus": host.Focus(); return "ok";
+                    case "settings": host.Focus(); host.ShowSettings(); return "ok";
+                    case "check": _ = Task.Run(() => core.CheckUpdatesNowAsync()); return "ok";
+                    case "quit": host.Close(); return "ok";
+                    default: return "unknown";
+                }
+            });
+            if (opensSettings) host.UiInitialized += host.ShowSettings;
             var confirmed = 0;
+            if (macConfirm is not null)
+                host.UiInitialized += () =>
+                {
+                    if (Interlocked.Exchange(ref confirmed, 1) == 0)
+                        _ = Task.Run(async () =>
+                        {
+                            try { await MacBundleUpdate.ConfirmAsync(macConfirm, updateRoot, LauncherCore.LauncherVersion).ConfigureAwait(false); }
+                            catch (Exception ex) { Console.Error.WriteLine($"Update confirmation failed: {ex.Message}"); }
+                        });
+                };
             if (args.Length == 3 && args[0] == "--confirm-launcher-update")
                 host.UiInitialized += () =>
                 {
@@ -149,7 +200,9 @@ public static class Program
                     try
                     {
                         await core.StartAsync(lifetime.Token).ConfigureAwait(false);
+                        await core.RunPeriodicUpdateChecksAsync(lifetime.Token).ConfigureAwait(false);
                     }
+                    catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
                     catch (Exception ex)
                     {
                         bridge.Log($"startup crashed: {ex}");
@@ -157,6 +210,7 @@ public static class Program
                 });
             });
             lifetime.Cancel();
+            background?.WindowClosed(config.Current);
 
             return 0;
         }
@@ -166,6 +220,31 @@ public static class Program
             Console.Error.WriteLine($"DusmpLauncher failed to start: {ex}");
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Development assemblies cannot be replaced by swapping just their apphost, so only an
+    /// installed build updates itself: the single file on Windows and Linux, the app bundle on macOS.
+    /// </summary>
+    internal static bool CanSelfUpdate(string executable) =>
+        !ApiEndpoints.UseFixtures() && (typeof(Program).Assembly.Location.Length == 0 || MacBundleUpdate.IsInstalledBundle(executable));
+
+    /// <summary>
+    /// The agent holds this lock while it updates, and gives it up when asked,
+    /// because a player opening the launcher matters more than the update.
+    /// </summary>
+    private static UpdateProcessLock? AcquireWindowLock(LauncherPaths paths, string updateRoot)
+    {
+        var path = Path.Combine(updateRoot, "instance.lock");
+        var instance = UpdateProcessLock.TryAcquire(path);
+        if (instance is not null) return instance;
+        if (LocalChannel.Send(LocalChannel.AgentName(paths), "yield") is null) return null;
+        for (var attempt = 0; attempt < 60 && instance is null; attempt++)
+        {
+            Thread.Sleep(250);
+            instance = UpdateProcessLock.TryAcquire(path);
+        }
+        return instance;
     }
 
     /// <summary>

@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.7
+
+- Discord Rich Presence: o perfil do Discord mostra o tempo no launcher, em segundo plano e dentro do jogo (DUSMP Islands 1.21.1 ou DUSMP Público 1.21.11). Para desligar, use "discordPresence": false no config.
+- Versão para macOS disponível no site, junto com Windows e Linux.

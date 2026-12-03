@@ -34,7 +34,8 @@ function element() {
     // double that only knew about listeners dropped those clicks in silence.
     fire(name, event) { listeners.get(name)?.(event ?? {}); if (name === 'click') node.onclick?.(event ?? {}); },
     querySelector() { return null; },
-    replaceChildren() { this.children = []; },
+    querySelectorAll() { return this.children; },
+    replaceChildren(...kids) { this.children = kids; },
     append(...kids) { this.children.push(...kids); }, remove() {},
     // Menus position themselves inside the window, so they measure first.
     getBoundingClientRect() { return { width: 172, height: 96, top: 0, left: 0 }; }
@@ -165,16 +166,16 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   assert.equal(activeScreen(), 'error', 'A pending launcher update must prevent the main interface from opening');
   emit('screen', { screen: 'main', launcherUpdatePending: true, gameState: 'idle' });
   assert.equal(activeScreen(), 'loading', 'An automatic update restart remains on the loading screen');
-  assert.equal(table['onboarding.device.low8gb.name'], 'low 8gb', 'The 8 GB system tier must be available');
-  assert.equal(table['onboarding.device.default.name'], 'low 16gb', 'The 16 GB low tier must use its final display name');
-  assert.equal(table['onboarding.device.smooth.name'], 'Standard 16gb+', 'The standard tier must use its final display name');
+  assert.equal(table['onboarding.device.low8gb.name'], 'Básico 8 GB', 'The 8 GB system tier must be available');
+  assert.equal(table['onboarding.device.default.name'], 'Básico 16 GB', 'The 16 GB low tier must use its final display name');
+  assert.equal(table['onboarding.device.smooth.name'], 'Padrão 16 GB+', 'The standard tier must use its final display name');
 
   let deviceHostScreen = 'onboarding-device', deviceSettings = null;
   respond = (command, payload) => {
     if (command === 'goToScreen') deviceHostScreen = payload.screen;
     if (command === 'selectJvmPreset') {
       deviceSettings = { jvmPreset: payload.preset, minRamMb: payload.preset === 'smooth' ? 2048 : 1024,
-        maxRamMb: { low8gb: 4096, default: 6144, smooth: 10240 }[payload.preset], extraJvmArgs: '' };
+        maxRamMb: { low8gb: 4096, standard: 8192, smooth: 10240 }[payload.preset], extraJvmArgs: '' };
       deviceHostScreen = 'onboarding-play-mode';
       return deviceSettings;
     }
@@ -186,7 +187,7 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
     assert.equal(activeScreen(), 'onboarding-device', 'A device choice must be offered during first-run setup');
     elements.get('device-' + preset).fire('click');
     await settle();
-    assert(sent.some(x => x.command === 'selectJvmPreset' && x.payload.preset === preset), `${preset} choice must reach the backend`);
+    assert(sent.some(x => x.command === 'selectJvmPreset' && x.payload.preset === (preset === 'default' ? 'standard' : preset)), `${preset} choice must reach the backend`);
     assert.equal(activeScreen(), 'onboarding-play-mode', 'Device selection must follow the backend to the play mode step');
     elements.get('playmode-back').fire('click');
     await settle();
@@ -403,13 +404,51 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   await settle();
   assert(sent.some(x => x.command === 'openInstanceFolder'), 'The folder button must request the instances folder');
 
+  // The first run asks which launcher plays each edition, independently.
+  const previousRespond = respond;
+  respond = command => command === 'getEditions'
+    ? { current: null, editions: [{ id: 'islands', name: 'DUSMP Islands', available: true }, { id: 'pre-dusmp', name: 'Pre-DUSMP', available: true }] }
+    : command === 'getExternalLaunchers' ? [{ id: 'prism', name: 'Prism Launcher', detected: true, canManage: true, iconUrl: '' }, { id: 'atlauncher', name: 'ATLauncher', detected: true, canManage: false, iconUrl: '' }] : {};
+  emit('screen', { screen: 'onboarding-launchers', firstLaunch: true, gameState: 'idle' });
+  await settle(); await settle();
+  const launcherRows = elements.get('edition-launchers').children;
+  assert.equal(launcherRows.length, 2, 'Both editions must be asked about');
+  const prismChip = launcherRows[1].children[1].children[1];
+  assert.equal(launcherRows[1].children[1].children.length, 2, 'Only launchers DUSMP can manage may be offered');
+  prismChip.onclick();
+  sent.length = 0;
+  elements.get('launchers-continue').fire('click');
+  await settle();
+  assert.deepEqual(sent.find(x => x.command === 'setEditionLaunchers').payload.choices,
+    [{ edition: 'islands', mode: 'dusmp' }, { edition: 'pre-dusmp', mode: 'external', launcherId: 'prism' }], 'Each edition must keep its own answer');
+  respond = previousRespond;
+
+  // A recognised memory failure says so, without sending the player to the RAM slider.
+  emit('screen', { screen: 'main', gameState: 'idle', crashDiagnosisKey: 'crash.codeCache' });
+  await settle();
+  assert.equal(elements.get('crash-note').hidden, false, 'A code-cache crash must be explained');
+  assert(elements.get('crash-note-text').textContent.includes(table['crash.codeCache']), 'The code-cache message must be shown');
+  sent.length = 0;
+  elements.get('btn-crash-collect').fire('click');
+  await settle();
+  assert(sent.some(x => x.command === 'collectCrashLogs'), 'The player must be offered the logs');
+  emit('screen', { screen: 'main', gameState: 'idle', crashDiagnosisKey: null });
+  await settle();
+  assert.equal(elements.get('crash-note').hidden, true, 'No note without a diagnosis');
+
+  // The square button beside Play opens the game log window.
+  sent.length = 0;
+  elements.get('btn-logs').fire('click');
+  await settle();
+  assert(sent.some(x => x.command === 'openLogsWindow'), 'The log button must open the log window');
+
   let savedGameSettings = null;
   deviceSettings = { jvmPreset: 'smooth', minRamMb: 2048, maxRamMb: 10240, extraJvmArgs: '', downloadConcurrency: 6 };
   respond = (command, payload) => {
     if (command === 'getSettings') return deviceSettings;
     if (command === 'selectJvmPreset') {
       deviceSettings = { ...deviceSettings, jvmPreset: payload.preset, minRamMb: 1024,
-        maxRamMb: { low8gb: 4096, default: 6144 }[payload.preset] };
+        maxRamMb: { low8gb: 4096, standard: 8192 }[payload.preset] };
       return deviceSettings;
     }
     if (command === 'getState') return { screen: 'main', firstLaunch: false, jvmPreset: deviceSettings.jvmPreset, gameState: 'idle' };
@@ -426,14 +465,14 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   elements.get('device-default').fire('click');
   await settle();
   assert.equal(activeScreen(), 'settings', 'Changing a preset in Settings must return to Settings');
-  assert.equal(elements.get('set-ram').value, 6144, 'Default must start at 6 GB');
+  assert.equal(elements.get('set-ram').value, 8192, 'The 16 GB low tier must start at 8 GB');
   elements.get('settings-device-btn').fire('click');
   await settle();
   elements.get('device-low8gb').fire('click');
   await settle();
   assert.equal(activeScreen(), 'settings', 'The new low tier must also return to Settings');
   assert.equal(elements.get('set-ram').value, 4096, 'The 8 GB system tier must start with 4 GB allocated');
-  assert.equal(elements.get('settings-device-value').textContent, 'low 8gb', 'Settings must show the selected new tier');
+  assert.equal(elements.get('settings-device-value').textContent, 'Básico 8 GB', 'Settings must show the selected new tier');
   elements.get('set-ram').value = 8192;
   elements.get('btn-save-settings').fire('click');
   await settle();

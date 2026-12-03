@@ -18,7 +18,7 @@ public sealed class UiHost
 
     private PhotinoWindow? _window;
     private WebBridge? _bridge;
-    private PhotinoWindow? _skinWindow;
+    private readonly Dictionary<string, PhotinoWindow> _childWindows = new(StringComparer.Ordinal);
 
     public UiHost(ILauncherCore core, ILanguageManager languages)
     {
@@ -31,7 +31,14 @@ public sealed class UiHost
 
     public void Close() => _window?.Invoke(() => _window.Close());
 
+    public void Focus() => _window?.Invoke(() => _window.SetMinimized(false).SetTopMost(true).SetTopMost(false));
+
+    public void ShowSettings() => _bridge?.Push(BridgeProtocol.Events.OpenSettings, null);
+
     public event Action? UiInitialized;
+
+    /// <summary>True when the window is the one the player is looking at.</summary>
+    public event Action<bool>? FocusChanged;
 
     /// <summary>
     /// Blocks until the window closes. Photino must own the main thread, so the
@@ -49,7 +56,7 @@ public sealed class UiHost
         _window = new PhotinoWindow()
             .SetTitle(_languages.Translate("app.windowTitle"))
             .SetUseOsDefaultSize(false)
-            .SetSize(1000, 640)
+            .SetSize(1100, 700)
             .SetMinSize(640, 480)
             .SetResizable(true)
             .SetChromeless(false)
@@ -77,6 +84,18 @@ public sealed class UiHost
                 var folders = await _window!.ShowOpenFolderAsync(_languages.Translate("app.chooseDataFolder"), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), true).ConfigureAwait(false);
                 return folders?.FirstOrDefault();
             },
+            chooseExternalProfile: async id =>
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                // On a Mac, ApplicationData is ~/.config; the apps keep theirs in Application Support.
+                var appData = OperatingSystem.IsMacOS() ? Path.Combine(home, "Library", "Application Support") : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                var start = id == "modrinth"
+                    ? Path.Combine(appData, "ModrinthApp", "profiles")
+                    : Path.Combine(home, "curseforge", "minecraft", "Instances");
+                if (!Directory.Exists(start)) start = home;
+                var folders = await _window!.ShowOpenFolderAsync("Choose an existing DUSMP profile", start, true).ConfigureAwait(false);
+                return folders?.FirstOrDefault();
+            },
             choosePng: async () =>
             {
                 // Filtered to PNG because a skin is always one, and the API's
@@ -89,7 +108,8 @@ public sealed class UiHost
                     new[] { ("PNG", new[] { "*.png" }) }).ConfigureAwait(false);
                 return files?.FirstOrDefault();
             },
-            openSkinWindow: OpenSkinWindow,
+            openSkinWindow: () => OpenChildWindow("profile.html", "profile.title", 920, 620),
+            openLogsWindow: () => OpenChildWindow("logs.html", "logs.title", 900, 560),
             chooseMods: () => _window!.ShowOpenFileAsync(
                 _languages.Translate("installedMods.upload"), GetDownloadsDirectory(),
                 multiSelect: true, new[] { ("Minecraft mods (.jar)", new[] { "*.jar" }) }));
@@ -100,6 +120,8 @@ public sealed class UiHost
         // Fires once the WebView exists, which is the earliest point at which
         // SendWebMessage will not be dropped.
         _window.RegisterWindowCreatedHandler((_, _) => onReady(_bridge!));
+        _window.WindowFocusIn += (_, _) => FocusChanged?.Invoke(true);
+        _window.WindowFocusOut += (_, _) => FocusChanged?.Invoke(false);
 
         // Photino owns the GTK/Win32 loop; this is how other code gets onto it.
         UiThread.Bind(action => _window!.Invoke(action));
@@ -109,8 +131,8 @@ public sealed class UiHost
     }
 
     /// <summary>
-    /// Opens the skin editor in a window of its own, the way Prism opens its
-    /// account editor.
+    /// Opens a page in a window of its own, the way Prism opens its account
+    /// editor and its log console.
     ///
     /// Photino requires a child window to be created on the thread that owns the
     /// loop, and <c>WaitForClose</c> is what actually shows it, so both happen
@@ -118,25 +140,25 @@ public sealed class UiHost
     /// every window has its own <c>window.external</c>, so one page cannot
     /// receive another's replies.
     /// </summary>
-    private void OpenSkinWindow()
+    private void OpenChildWindow(string page, string titleKey, int width, int height)
     {
         if (_window is null) return;
 
         _window.Invoke(() =>
         {
             // Bringing the existing one forward beats stacking duplicates.
-            if (_skinWindow is not null)
+            if (_childWindows.TryGetValue(page, out var existing))
             {
-                try { _skinWindow.SetTopMost(true).SetTopMost(false); return; }
-                catch (Exception) { _skinWindow = null; }
+                try { existing.SetTopMost(true).SetTopMost(false); return; }
+                catch (Exception) { _childWindows.Remove(page); }
             }
 
             try
             {
                 var child = new PhotinoWindow(_window)
-                    .SetTitle(_languages.Translate("profile.title"))
+                    .SetTitle(_languages.Translate(titleKey))
                     .SetUseOsDefaultSize(false)
-                    .SetSize(920, 620)
+                    .SetSize(width, height)
                     .SetResizable(true)
                     // Same rules as the main window: without these the child
                     // offers the WebView's own menu, with Inspect Element on it.
@@ -167,17 +189,17 @@ public sealed class UiHost
                     });
 
                 child.RegisterWebMessageReceivedHandler((_, message) => childBridge.HandleMessage(message));
-                child.RegisterWindowClosingHandler((_, _) => { _skinWindow = null; return false; });
+                child.RegisterWindowClosingHandler((_, _) => { _childWindows.Remove(page); return false; });
 
-                _skinWindow = child;
-                child.Load(new Uri(EmbeddedAssets.EntryPoint, "profile.html"));
+                _childWindows[page] = child;
+                child.Load(new Uri(EmbeddedAssets.EntryPoint, page));
                 child.WaitForClose();
             }
             catch (Exception ex)
             {
                 // A window that will not open must not take the launcher with it.
-                _skinWindow = null;
-                Console.Error.WriteLine($"could not open the skin window: {ex.GetType().Name}: {ex.Message}");
+                _childWindows.Remove(page);
+                Console.Error.WriteLine($"could not open {page}: {ex.GetType().Name}: {ex.Message}");
             }
         });
     }

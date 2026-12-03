@@ -35,7 +35,7 @@ try
     // profile pointed at a game directory. Everything else is detection only and
     // must not offer to be set up: an adapter that writes a format nobody has
     // checked produces a launcher that silently refuses to start the pack.
-    var adapters = new[] { "prism", "polymc", "multimc", "official" };
+    var adapters = new[] { "prism", "polymc", "multimc", "official", "modrinth", "curseforge" };
     Require(entries.Where(x => !adapters.Contains(x.Id)).All(x => !x.CanManage), "Unverified adapters must not claim management support.");
     Require(entries.Where(x => adapters.Contains(x.Id)).All(x => x.CanManage), "Every supported adapter must offer management.");
 
@@ -74,6 +74,20 @@ try
     Environment.SetEnvironmentVariable("DUSMP_LAUNCHER_HOME", Path.Combine(temporary, "dusmp-data"));
     var paths = LauncherPaths.Resolve(); paths.EnsureCreated();
     var manager = new ExternalLauncherManager(paths, native);
+
+    // A registry left as NULs (or empty) by a cut-short write must not stop the launcher.
+    foreach (var damaged in new[] { new byte[64], Array.Empty<byte>(), new byte[] { 0x7b, 0x00 } })
+    {
+        var registryFile = Path.Combine(paths.Root, "installations.json");
+        Directory.CreateDirectory(paths.Root);
+        File.WriteAllBytes(registryFile, damaged);
+        var list = await manager.GetInstallationsAsync();
+        if (list.Count != 0) throw new Exception("lista corrompida deveria voltar vazia");
+        if (File.Exists(registryFile)) throw new Exception("arquivo corrompido deveria ser posto de lado");
+        var aside = Directory.GetFiles(paths.Root, "installations.json.corrupt-*");
+        if (aside.Length != 1) throw new Exception("copia do arquivo corrompido nao foi guardada");
+        foreach (var file in aside) File.Delete(file);
+    }
     var manifest = new ModpackManifest { Version = "1.0.0", Minecraft = "1.21.1", Loader = "neoforge", LoaderVersion = "21.1.1" };
     var freshRoot = Path.Combine(temporary, "new-prism");
     var instance = await manager.CreateOrSelectMmcAsync("prism", freshRoot, manifest);
@@ -103,11 +117,37 @@ try
         try { await manager.CreateOrSelectMmcAsync("prism", linked, manifest); } catch (LauncherException) { refused = true; }
         Require(refused, "Symlinked instances must never be taken over.");
     }
+    // A Mac: launchers are .app bundles, with their data under Application Support.
+    {
+        var mac = Fixture("mac") with { IsMac = true };
+        var applications = Path.Combine(mac.Home, "AppsRoot");
+        var support = Path.Combine(mac.Home, "Library", "Application Support");
+        mac = mac with { DataHome = support, ConfigHome = support, ApplicationBundleDirectories = new[] { applications, Path.Combine(mac.Home, "Applications") } };
+        ExecutableAt(Path.Combine(applications, "Prism Launcher.app", "Contents", "MacOS", "prismlauncher"));
+        ExecutableAt(Path.Combine(applications, "Minecraft.app", "Contents", "MacOS", "launcher"));
+        ExecutableAt(Path.Combine(applications, "Modrinth App.app", "Contents", "MacOS", "Modrinth App"));
+        Directory.CreateDirectory(Path.Combine(support, "PrismLauncher"));
+        Directory.CreateDirectory(Path.Combine(support, "minecraft"));
+        FileAt(Path.Combine(mac.Home, "Applications", "PolyMC.app", "Contents", "MacOS", "polymc"));   // not executable: must not count
+        var found = new ExternalLauncherDiscovery(mac).Detect();
+        var prism = found.Single(x => x.Id == "prism");
+        Require(prism.Detected && prism.InstallationKind == "macOS app" && prism.Platform == "macOS" && prism.Root == Path.Combine(support, "PrismLauncher"), "Prism installed as an app must be found with its Application Support data.");
+        Require(prism.Command!.Executable == Path.Combine(applications, "Prism Launcher.app", "Contents", "MacOS", "prismlauncher"), "The program inside the bundle must be the command.");
+        var start = prism.Command.ForInstance(prism.Root!, "DUSMP-pre-dusmp");
+        Require(start.ArgumentList.SequenceEqual(new[] { "--dir", prism.Root!, "--launch", "DUSMP-pre-dusmp" }) && !start.UseShellExecute, "Prism must be started with its instance and no shell.");
+        var official = found.Single(x => x.Id == "official");
+        Require(official.Detected && official.Root == Path.Combine(support, "minecraft"), "The official launcher keeps its data in Application Support/minecraft on a Mac, not in ~/.minecraft.");
+        Require(found.Single(x => x.Id == "modrinth").Detected, "A program with a space in its name must be found.");
+        Require(!found.Single(x => x.Id == "polymc").Detected, "A file that is not executable is not an installed launcher.");
+        Require(!found.Single(x => x.Id == "curseforge").Detected, "A launcher that is not installed is not detected.");
+        Require(new ExternalLauncherDiscovery(mac).ResolveOfficialCommand(Path.Combine(support, "minecraft")) is { Kind: "macOS app" }, "The official launcher resolves with its own data folder selected.");
+        Require(found.All(x => x.InstallationKind != "Flatpak" && x.InstallationKind != "AppImage"), "Nothing on a Mac is a Flatpak or an AppImage.");
+    }
     var assets = new DusmpLauncher.Bridge.EmbeddedAssets();
     foreach (var item in entries)
     {
         using var stream = assets.Resolve(assets, DusmpLauncher.Bridge.EmbeddedAssets.Scheme, item.IconUrl, out var mime);
-        Require(stream is not null && stream.Length > 0 && mime.StartsWith("image/svg+xml"), "Missing embedded launcher logo: " + item.IconUrl);
+        Require(stream is not null && stream.Length > 0 && (mime.StartsWith("image/svg+xml") || mime.StartsWith("image/png")), "Missing embedded launcher logo: " + item.IconUrl);
     }
 
     // An installed launcher's own icon must win over our stand-in, and only

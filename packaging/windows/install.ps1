@@ -5,6 +5,11 @@ $installDir = Join-Path $env:LOCALAPPDATA 'Programs\DUSMP Launcher'
 $startMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\DUSMP Launcher'
 $uninstaller = Join-Path $installDir 'uninstall.ps1'
 
+# The background agent has no window to close, so it is stopped by name.
+Get-CimInstance Win32_Process -Filter "Name='DusmpLauncher.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -like '*--background*' -and $_.ExecutablePath -eq (Join-Path $installDir 'DusmpLauncher.exe') } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
 # An upgrade cannot replace an executable while its old process is running.
 foreach ($name in @('DusmpLauncher', 'DusmpUpdater')) {
   $installedExe = Join-Path $installDir ($name + '.exe')
@@ -50,13 +55,12 @@ Set-ItemProperty -Path $uninstallKeyPath -Name InstallLocation -Value $installDi
 Set-ItemProperty -Path $uninstallKeyPath -Name DisplayIcon -Value ((Join-Path $installDir 'DusmpLauncher.exe') + ',0')
 Set-ItemProperty -Path $uninstallKeyPath -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstaller`""
 
-try {
-  $taskAction = New-ScheduledTaskAction -Execute (Join-Path $installDir 'DusmpUpdater.exe')
-  $taskTrigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-  $taskSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
-  Register-ScheduledTask -TaskName 'DUSMP Updater' -Action $taskAction -Trigger $taskTrigger -Settings $taskSettings -Description 'Keeps DUSMP modpack installations up to date.' -Force | Out-Null
-} catch {
-  Write-Warning "The launcher was installed, but its background updater could not be registered: $_"
+# The agent replaced this task; a leftover would only duplicate its checks.
+Unregister-ScheduledTask -TaskName 'DUSMP Updater' -Confirm:$false -ErrorAction SilentlyContinue
+
+$configPath = Join-Path $env:APPDATA 'DusmpLauncher\config.json'
+if (-not ((Test-Path $configPath) -and ((Get-Content $configPath -Raw) -match '"startWithSystem"\s*:\s*false'))) {
+  Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'DUSMP Launcher' -Value ('"' + (Join-Path $installDir 'DusmpLauncher.exe') + '" --background')
 }
 
 Start-Process (Join-Path $installDir 'DusmpLauncher.exe')

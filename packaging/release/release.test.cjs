@@ -384,3 +384,53 @@ test('Linux installer respects a real .NET FileShare.None runtime lock',
     child.stdin.end('\n');
     await new Promise(resolve => child.once('exit', resolve));
   });
+
+// ---- macOS: a zipped .app with a manifest of its own, so the Windows/Linux one never changes shape.
+const {validateMacArchive} = require('./macos.cjs');
+
+function macPayload(version = '1.4.0', artifacts) {
+  return {schemaVersion: 1, channel: 'stable', version, minimumVersion: '1.2.0', mandatory: false,
+    publishedAt: '2026-10-29T12:00:00.000Z', notes: 'Synthetic unit test metadata.', artifacts: artifacts || [{os: 'macos', arch: 'x64',
+      fileName: `DUSMP-Launcher-${version}-macos-x64.zip`, url: `https://dusmp.online/launcher/releases/macos/${version}/macos-x64/DUSMP-Launcher-${version}-macos-x64.zip`,
+      size: 40000000, sha256: 'b'.repeat(64)}]};
+}
+
+test('a macOS manifest is accepted alone, and refused when it strays from its own path or mixes systems', () => {
+  assert.deepEqual(verifyEnvelope(envelope(macPayload()), pair.publicKey).artifacts.map(a => a.os), ['macos']);
+  const wrongPath = macPayload(); wrongPath.artifacts[0].url = wrongPath.artifacts[0].url.replace('/macos/1.4.0', '/1.4.0');
+  const wrongName = macPayload(); wrongName.artifacts[0].fileName = 'DUSMP-Launcher-1.3.9-macos-x64.zip';
+  const mixed = macPayload(); mixed.artifacts.push(payload().artifacts[0]);
+  const twice = macPayload(); twice.artifacts.push({...twice.artifacts[0]});
+  const download = macPayload(); download.artifacts[0].download = {url: download.artifacts[0].url};
+  for (const bad of [wrongPath, wrongName, mixed, twice, download]) assert.throws(() => validatePayload(bad));
+  // The set every installed Windows/Linux launcher reads is exactly as strict as before.
+  assert.throws(() => validatePayload({...payload(), artifacts: [payload().artifacts[0]]}));
+  assert.throws(() => validatePayload({...payload(), artifacts: payload().artifacts.map(a => ({...a, os: 'macos'}))}));
+});
+
+function macZip(t, {version = '1.4.0', cpu = 0x01000007, mode = 0o755, link = false} = {}) {
+  const directory = temp(t), file = path.join(directory, `DUSMP-Launcher-${version}-macos-x64.zip`);
+  const script = `
+import struct, sys, zipfile
+version, cpu, mode, link, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == '1', sys.argv[5]
+z = zipfile.ZipFile(out, 'w')
+def add(name, data, m=0o644, kind=0o100000):
+    i = zipfile.ZipInfo(name); i.create_system = 3; i.external_attr = (kind | m) << 16; z.writestr(i, data)
+app = 'DUSMP Launcher.app/Contents/'
+add(app + 'MacOS/DusmpLauncher', struct.pack('<II', 0xfeedfacf, cpu) + bytes(56), mode)
+for n in ('Photino.Native.dylib', 'libcoreclr.dylib', 'DusmpLauncher.dll'): add(app + 'MacOS/' + n, bytes(16))
+add(app + 'Info.plist', ('<plist><dict><key>CFBundleExecutable</key><string>DusmpLauncher</string><key>CFBundleShortVersionString</key><string>%s</string><key>CFBundleVersion</key><string>%s</string></dict></plist>' % (version, version)).encode())
+if link: add(app + 'link', b'/etc/passwd', 0o777, 0o120000)
+z.close()`;
+  const result = spawnSync('python3', ['-I', '-c', script, version, String(cpu), String(mode), link ? '1' : '0', file]);
+  assert.equal(result.status, 0, result.stderr?.toString());
+  return file;
+}
+
+test('a macOS archive is checked by what is inside it, not by its name', t => {
+  validateMacArchive(macZip(t), '1.4.0', 'x64');
+  assert.throws(() => validateMacArchive(macZip(t, {version: '1.3.9'}), '1.4.0', 'x64'), /not the version/);
+  assert.throws(() => validateMacArchive(macZip(t, {cpu: 0x0100000c}), '1.4.0', 'x64'), /not a x64 Mach-O/);
+  assert.throws(() => validateMacArchive(macZip(t, {mode: 0o644}), '1.4.0', 'x64'), /not executable/);
+  assert.throws(() => validateMacArchive(macZip(t, {link: true}), '1.4.0', 'x64'), /symbolic links/);
+});

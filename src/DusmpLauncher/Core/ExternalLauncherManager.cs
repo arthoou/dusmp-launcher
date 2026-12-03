@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using System.Text.Json;
 using DusmpLauncher.Downloads;
+using DusmpLauncher.Configuration;
 using DusmpLauncher.Models;
 
 namespace DusmpLauncher.Core;
@@ -20,11 +21,19 @@ public sealed record ManagedInstallation(string Id, string Launcher, string Plat
 {
     public IReadOnlyList<string> WriteOnceFiles { get; init; } = Array.Empty<string>();
     public string? LauncherRoot { get; init; }
+    public string? Edition { get; init; }
+
+    /// <summary>The name the player sees in the host launcher.</summary>
+    public string? ProfileName { get; init; }
+    public Dictionary<string, ExternalFileStamp> VerifiedFiles { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> ProfilePublishedHashes { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }
+public sealed record ExternalFileStamp(long Size, long ModifiedTicks, string Sha256);
 
 /// <summary>Detects supported external launchers and owns only dedicated DUSMP profiles.</summary>
 public sealed class ExternalLauncherManager
 {
+    private static string HostPlatform => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
     private readonly LauncherPaths _paths;
     private readonly string _registry;
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -40,6 +49,23 @@ public sealed class ExternalLauncherManager
 
     public IReadOnlyList<ExternalLauncherInfo> Detect() => _discovery.Detect();
 
+    public async Task<ManagedInstallation> SelectExistingProfileAsync(string launcherId, string profilePath, ModpackManifest manifest, CancellationToken ct)
+    {
+        if (launcherId is not ("modrinth" or "curseforge")) throw new LauncherException("error.external.invalidPath", "Unsupported launcher.");
+        var target = Path.GetFullPath(profilePath);
+        EnsureNoLinks(Path.GetPathRoot(target)!, target);
+        var records = await ReadRegistryAsync(ct).ConfigureAwait(false);
+        var prior = records.FirstOrDefault(x => x.Managed && x.Launcher == launcherId && Path.GetFullPath(x.InstancePath).Equals(target, PathComparison));
+        if (prior?.Edition is { Length: > 0 } owner && _paths.Edition is { Length: > 0 } wanted && !string.Equals(owner, wanted, StringComparison.OrdinalIgnoreCase))
+            throw new LauncherException("error.external.profileOtherEdition", owner);
+        ExternalProfileValidator.Validate(launcherId, target, manifest);
+        var id = prior?.Id ?? "dusmp-" + launcherId + "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target)))[..12].ToLowerInvariant();
+        var installation = new ManagedInstallation(id, launcherId, HostPlatform, target, true, prior?.ModpackVersion ?? manifest.Version, prior?.RegisteredAt ?? DateTimeOffset.UtcNow, prior?.ManagedFiles ?? Array.Empty<string>())
+        { Edition = prior?.Edition ?? _paths.Edition, WriteOnceFiles = prior?.WriteOnceFiles ?? Array.Empty<string>(), VerifiedFiles = prior?.VerifiedFiles ?? new(StringComparer.OrdinalIgnoreCase), ProfilePublishedHashes = prior?.ProfilePublishedHashes ?? new(StringComparer.OrdinalIgnoreCase), LauncherRoot = Detect().First(x => x.Id == launcherId).Root};
+        await SaveInstallationAsync(installation, ct).ConfigureAwait(false);
+        return installation;
+    }
+
     /// <summary>
     /// Creates a DUSMP instance for a launcher of the MultiMC family.
     ///
@@ -48,7 +74,7 @@ public sealed class ExternalLauncherManager
     /// adapter serves all three. What differs is the name of the settings file
     /// and, on PolyMC, the name NeoForge goes by in the pack file.
     /// </summary>
-    public async Task<ManagedInstallation> CreateOrSelectMmcAsync(string launcherId, string? selectedRoot, ModpackManifest manifest, CancellationToken ct = default)
+    public async Task<ManagedInstallation> CreateOrSelectMmcAsync(string launcherId, string? selectedRoot, ModpackManifest manifest, CancellationToken ct = default, string? profileName = null)
     {
         if (!ExternalLauncherDiscovery.MmcFamily.Contains(launcherId))
             throw new LauncherException("error.external.adapterUnavailable", launcherId);
@@ -63,8 +89,8 @@ public sealed class ExternalLauncherManager
         // An installed Flatpak can have no profile yet. Always create its instances subdirectory.
         Directory.CreateDirectory(root);
         var instances = ResolveInstancesDirectory(launcherId, root);
-        var target = Path.Combine(instances, "DUSMP");
         var records = await ReadRegistryAsync(ct).ConfigureAwait(false);
+        var target = ProfileFolder(instances, "DUSMP", launcherId, records);
         var prior = records.FirstOrDefault(x => x.Launcher == launcherId && x.Managed && Path.GetFullPath(x.InstancePath).Equals(Path.GetFullPath(target), PathComparison));
         if (Directory.Exists(target) && prior is null) throw new LauncherException("error.external.instanceExists", "A folder named DUSMP already exists and is not registered as managed.");
         EnsureNoLinks(root, target);
@@ -72,15 +98,33 @@ public sealed class ExternalLauncherManager
         var dotMinecraft = Path.Combine(target, ".minecraft");
         EnsureNoLinks(target, dotMinecraft);
         Directory.CreateDirectory(dotMinecraft);
-        var cfg = "InstanceType=OneSix\nname=DUSMP\nOverrideCommands=true\n";
+        var cfg = $"InstanceType=OneSix\nname={profileName ?? "DUSMP"}\nOverrideCommands=true\n";
         if (!File.Exists(Path.Combine(target, "instance.cfg")))
             await File.WriteAllTextAsync(Path.Combine(target, "instance.cfg"), cfg, new UTF8Encoding(false), ct).ConfigureAwait(false);
         await WriteMmcPackAsync(launcherId, target, manifest, ct).ConfigureAwait(false);
         var id = prior?.Id ?? $"dusmp-{launcherId}-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(target))))[..12].ToLowerInvariant();
-        var installation = new ManagedInstallation(id, launcherId, RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "windows" : "linux", target, true, manifest.Version, prior?.RegisteredAt ?? DateTimeOffset.UtcNow, prior?.ManagedFiles ?? Array.Empty<string>())
-        { WriteOnceFiles = prior?.WriteOnceFiles ?? Array.Empty<string>(), LauncherRoot = root };
+        var installation = new ManagedInstallation(id, launcherId, HostPlatform, target, true, prior?.ModpackVersion ?? manifest.Version, prior?.RegisteredAt ?? DateTimeOffset.UtcNow, prior?.ManagedFiles ?? Array.Empty<string>())
+        { Edition = prior?.Edition ?? _paths.Edition, ProfileName = prior?.ProfileName ?? profileName, WriteOnceFiles = prior?.WriteOnceFiles ?? Array.Empty<string>(), VerifiedFiles = prior?.VerifiedFiles ?? new(StringComparer.OrdinalIgnoreCase), ProfilePublishedHashes = prior?.ProfilePublishedHashes ?? new(StringComparer.OrdinalIgnoreCase), LauncherRoot = root};
         await SaveInstallationAsync(installation, ct).ConfigureAwait(false);
         return installation;
+    }
+
+    /// <summary>
+    /// Each edition is a different Minecraft version and mod list, so it needs a
+    /// folder of its own. A profile from before editions keeps the plain name as
+    /// long as it is not already another edition's.
+    /// </summary>
+    private string ProfileFolder(string parent, string baseName, string launcherId, IReadOnlyList<ManagedInstallation> records)
+    {
+        var legacy = Path.Combine(parent, baseName);
+        if (string.IsNullOrWhiteSpace(_paths.Edition)) return legacy;
+        var mine = records.FirstOrDefault(x => x.Managed && x.Launcher == launcherId
+            && string.Equals(x.Edition, _paths.Edition, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetDirectoryName(Path.GetFullPath(x.InstancePath)), Path.GetFullPath(parent), PathComparison));
+        if (mine is not null) return mine.InstancePath;
+        var unclaimed = records.FirstOrDefault(x => x.Managed && x.Launcher == launcherId && x.Edition is null
+            && Path.GetFullPath(x.InstancePath).Equals(Path.GetFullPath(legacy), PathComparison));
+        return unclaimed is not null ? legacy : Path.Combine(parent, baseName + "-" + _paths.Edition);
     }
 
     /// <summary>Name of the game directory DUSMP creates inside a host launcher.</summary>
@@ -91,7 +135,7 @@ public sealed class ExternalLauncherManager
     /// <c>.minecraft</c> inside each instance; the official launcher points a
     /// profile straight at a game directory.
     /// </summary>
-    private static string ContentRoot(ManagedInstallation installation) =>
+    internal static string ContentRoot(ManagedInstallation installation) =>
         ExternalLauncherDiscovery.MmcFamily.Contains(installation.Launcher)
             ? Path.Combine(installation.InstancePath, ".minecraft")
             : installation.InstancePath;
@@ -107,7 +151,7 @@ public sealed class ExternalLauncherManager
     /// Nothing outside our own game directory and our own profile entry is
     /// touched — the player's other profiles, worlds and settings are left alone.
     /// </summary>
-    public async Task<ManagedInstallation> CreateOrSelectOfficialAsync(string? selectedRoot, ModpackManifest manifest, CancellationToken ct = default)
+    public async Task<ManagedInstallation> CreateOrSelectOfficialAsync(string? selectedRoot, ModpackManifest manifest, CancellationToken ct = default, string? profileName = null)
     {
         var official = Detect().First(x => x.Id == "official");
         var root = !string.IsNullOrWhiteSpace(selectedRoot) ? Path.GetFullPath(selectedRoot) : official.Root;
@@ -120,8 +164,8 @@ public sealed class ExternalLauncherManager
             throw new LauncherException("error.external.invalidPath", "Select the Microsoft Store launcher's detected Minecraft directory.");
 
         Directory.CreateDirectory(root);
-        var target = Path.Combine(root, OfficialGameFolder);
         var records = await ReadRegistryAsync(ct).ConfigureAwait(false);
+        var target = ProfileFolder(root, OfficialGameFolder, "official", records);
         var prior = records.FirstOrDefault(x => x.Launcher == "official" && x.Managed
             && Path.GetFullPath(x.InstancePath).Equals(Path.GetFullPath(target), PathComparison));
         if (Directory.Exists(target) && prior is null)
@@ -132,9 +176,9 @@ public sealed class ExternalLauncherManager
 
         var id = prior?.Id ?? "dusmp-official-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(target))))[..12].ToLowerInvariant();
         var installation = new ManagedInstallation(id, "official",
-            RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "windows" : "linux",
-            target, true, manifest.Version, prior?.RegisteredAt ?? DateTimeOffset.UtcNow, prior?.ManagedFiles ?? Array.Empty<string>())
-        { WriteOnceFiles = prior?.WriteOnceFiles ?? Array.Empty<string>(), LauncherRoot = root };
+            HostPlatform,
+            target, true, prior?.ModpackVersion ?? manifest.Version, prior?.RegisteredAt ?? DateTimeOffset.UtcNow, prior?.ManagedFiles ?? Array.Empty<string>())
+        { Edition = prior?.Edition ?? _paths.Edition, ProfileName = prior?.ProfileName ?? profileName, WriteOnceFiles = prior?.WriteOnceFiles ?? Array.Empty<string>(), VerifiedFiles = prior?.VerifiedFiles ?? new(StringComparer.OrdinalIgnoreCase), ProfilePublishedHashes = prior?.ProfilePublishedHashes ?? new(StringComparer.OrdinalIgnoreCase), LauncherRoot = root};
 
         await SaveInstallationAsync(installation, ct).ConfigureAwait(false);
         return installation;
@@ -155,7 +199,9 @@ public sealed class ExternalLauncherManager
         var command = _discovery.ResolveOfficialCommand(root)
             ?? throw new LauncherException("error.external.launchFailed", "The selected Minecraft Launcher is no longer installed.");
         var gameDirectory = command.Kind == "Flatpak" ? VisibleToLauncher(installation.InstancePath) : installation.InstancePath;
-        return OfficialLauncherProfile.WriteAsync(root, versionId, gameDirectory, null, ct, microsoftStore: command.Kind == "Microsoft Store");
+        var folder = Path.GetFileName(Path.GetFullPath(installation.InstancePath));
+        return OfficialLauncherProfile.WriteAsync(root, versionId, gameDirectory, null, ct, microsoftStore: command.Kind == "Microsoft Store",
+            profileKey: folder == OfficialGameFolder ? null : folder, profileName: installation.ProfileName);
     }
 
     /// <summary>
@@ -203,19 +249,51 @@ public sealed class ExternalLauncherManager
         await StartExternalAsync(start, ct).ConfigureAwait(false);
     }
 
-    public async Task SyncManagedFilesAsync(ManagedInstallation installation, ModpackManifest manifest, IReadOnlyDictionary<string,bool> optional, CancellationToken ct = default)
+    public async Task<IReadOnlyList<string>> SyncManagedFilesAsync(ManagedInstallation installation, ModpackManifest manifest, IReadOnlyDictionary<string,bool> optional, CancellationToken ct = default)
     {
         if (!installation.Managed) throw new LauncherException("error.external.instanceExists", "This instance is not managed by DUSMP.");
         var registered = (await ReadRegistryAsync(ct).ConfigureAwait(false)).FirstOrDefault(x => x.Id == installation.Id && x.Managed &&
             Path.GetFullPath(x.InstancePath).Equals(Path.GetFullPath(installation.InstancePath), PathComparison));
         if (registered is null) throw new LauncherException("error.external.instanceExists", "This instance is not registered with DUSMP.");
         installation = registered;
+        if (installation.Launcher is "modrinth" or "curseforge")
+            ExternalProfileValidator.Validate(installation.Launcher, installation.InstancePath, manifest);
         var target = ContentRoot(installation);
         EnsureNoLinks(installation.InstancePath, target);
         Directory.CreateDirectory(target);
         var selected = manifest.Files.Where(f => (f.OptionalId is null || optional.GetValueOrDefault(f.OptionalId, true)) && LauncherPaths.IsDeletable(f.Path)).ToArray();
         var wanted = selected.Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var writeOnce = new HashSet<string>(installation.WriteOnceFiles, StringComparer.OrdinalIgnoreCase);
+        var previouslyManaged = new HashSet<string>(installation.ManagedFiles, StringComparer.OrdinalIgnoreCase);
+        var stamps = new Dictionary<string, ExternalFileStamp>(installation.VerifiedFiles ?? new(), StringComparer.OrdinalIgnoreCase);
+        var oldProfileHashes = new Dictionary<string, string>(installation.ProfilePublishedHashes ?? new(), StringComparer.OrdinalIgnoreCase);
+        var updatedProfiles = new List<string>();
+        var toRemove = new List<(string Path, long Size, long Ticks)>();
+        if (installation.Launcher is "modrinth" or "curseforge")
+        {
+            var wantedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in selected.Where(f => IsModJar(f.Path)))
+            {
+                var source = _paths.ResolveInstanceFile(entry.Path);
+                if (File.Exists(source)) wantedIds.UnionWith(ExternalModConflicts.ReadIds(source));
+            }
+            var modsDirectory = Path.Combine(target, "mods");
+            EnsureNoLinks(target, modsDirectory);
+            if (Directory.Exists(modsDirectory))
+                foreach (var existing in Directory.EnumerateFiles(modsDirectory, "*.jar", SearchOption.TopDirectoryOnly))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var relative = "mods/" + Path.GetFileName(existing);
+                    if (wanted.Contains(relative)) continue;
+                    EnsureNoLinks(target, existing);
+                    var ids = ExternalModConflicts.ReadIds(existing);
+                    if (!ids.Any(wantedIds.Contains)) continue;
+                    if (!ids.All(wantedIds.Contains))
+                        throw new LauncherException("error.external.invalidPath", $"The mod {Path.GetFileName(existing)} also contains unrelated mods. Disable it manually before syncing.");
+                    var stat = new FileInfo(existing);
+                    toRemove.Add((existing, stat.Length, stat.LastWriteTimeUtc.Ticks));
+                }
+        }
         foreach (var entry in selected)
         {
             ct.ThrowIfCancellationRequested(); var relative = entry.Path;
@@ -241,20 +319,65 @@ public sealed class ExternalLauncherManager
                 }
             }
             if (!File.Exists(source)) throw new LauncherException("error.download.failed", "Missing staged modpack file: " + relative);
-            if ((entry.WriteOnce || writeOnce.Contains(relative)) && File.Exists(dest)) { writeOnce.Add(relative); continue; }
-            if (File.Exists(dest) && new FileInfo(dest).Length == entry.Size
-                && string.Equals(await HashUtil.ComputeFileSha256Async(dest, ct: ct).ConfigureAwait(false), entry.Sha256, StringComparison.OrdinalIgnoreCase))
-            { if (entry.WriteOnce) writeOnce.Add(relative); continue; }
+            var preserveExisting = installation.Launcher is not ("modrinth" or "curseforge") || previouslyManaged.Contains(relative);
+            var isProfile = PerformanceProfile.IsProfileFile(relative);
+            oldProfileHashes.TryGetValue(relative, out var oldHash);
+            var changedProfile = isProfile && !entry.WriteOnce && previouslyManaged.Contains(relative) &&
+                (oldHash is not null
+                    ? !string.Equals(oldHash, entry.Sha256, StringComparison.OrdinalIgnoreCase)
+                    : !string.Equals(installation.ModpackVersion, manifest.Version, StringComparison.Ordinal));
+            if (changedProfile && File.Exists(dest))
+            {
+                // Existing selected profiles were explicitly opted in to replacing
+                // conflicting files. Other hosts must retain player edits.
+                if (installation.Launcher is not ("modrinth" or "curseforge"))
+                {
+                    if (oldHash is null || !string.Equals(await HashUtil.ComputeFileSha256Async(dest, ct: ct).ConfigureAwait(false), oldHash, StringComparison.OrdinalIgnoreCase))
+                        throw new LauncherException("error.modpack.configConflict", $"The pack updated {relative}, but the external file was changed. Move or remove it, then retry.");
+                }
+                preserveExisting = false;
+            }
+            if (preserveExisting && (entry.WriteOnce || writeOnce.Contains(relative) || PerformanceProfile.IsProfileFile(relative)) && File.Exists(dest)) { writeOnce.Add(relative); continue; }
+            if (File.Exists(dest))
+            {
+                var stat = new FileInfo(dest);
+                var ticks = stat.LastWriteTimeUtc.Ticks;
+                var cached = stamps.TryGetValue(relative, out var stamp) && stamp.Size == stat.Length && stamp.ModifiedTicks == ticks && string.Equals(stamp.Sha256, entry.Sha256, StringComparison.OrdinalIgnoreCase);
+                if (stat.Length == entry.Size && (cached || string.Equals(await HashUtil.ComputeFileSha256Async(dest, ct: ct).ConfigureAwait(false), entry.Sha256, StringComparison.OrdinalIgnoreCase)))
+                {
+                    stat.Refresh();
+                    if (stat.Length == entry.Size && stat.LastWriteTimeUtc.Ticks == ticks)
+                    {
+                        stamps[relative] = new ExternalFileStamp(stat.Length, ticks, entry.Sha256);
+                        if (entry.WriteOnce) writeOnce.Add(relative);
+                        continue;
+                    }
+                }
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!); var temp = dest + "." + Guid.NewGuid().ToString("N") + ".dusmp.tmp";
             try
             {
                 await using (var input = File.OpenRead(source)) await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, true)) await input.CopyToAsync(output, ct).ConfigureAwait(false);
-                if (!entry.WriteOnce && (new FileInfo(temp).Length != entry.Size || !string.Equals(await HashUtil.ComputeFileSha256Async(temp, ct: ct).ConfigureAwait(false), entry.Sha256, StringComparison.OrdinalIgnoreCase)))
+                if (!entry.WriteOnce && !PerformanceProfile.IsProfileFile(relative) && (new FileInfo(temp).Length != entry.Size || !string.Equals(await HashUtil.ComputeFileSha256Async(temp, ct: ct).ConfigureAwait(false), entry.Sha256, StringComparison.OrdinalIgnoreCase)))
                     throw new LauncherException("error.download.failed", "Staged file changed during synchronization: " + relative);
                 File.Move(temp, dest, true);
+                if (isProfile) updatedProfiles.Add(relative);
+                if (!entry.WriteOnce && !PerformanceProfile.IsProfileFile(relative))
+                {
+                    var stat = new FileInfo(dest);
+                    stamps[relative] = new ExternalFileStamp(stat.Length, stat.LastWriteTimeUtc.Ticks, entry.Sha256);
+                }
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
             if (entry.WriteOnce) writeOnce.Add(relative); else writeOnce.Remove(relative);
+        }
+        foreach (var (path, size, ticks) in toRemove)
+        {
+            var stat = new FileInfo(path);
+            if (!stat.Exists) continue;
+            if (stat.Length != size || stat.LastWriteTimeUtc.Ticks != ticks)
+                throw new LauncherException("error.external.invalidPath", $"The conflicting mod changed during sync: {Path.GetFileName(path)}");
+            File.Delete(path);
         }
         foreach (var old in installation.ManagedFiles.Where(x => !wanted.Contains(x)))
         {
@@ -264,8 +387,11 @@ public sealed class ExternalLauncherManager
             if (File.Exists(file)) File.Delete(file);
         }
         if (ExternalLauncherDiscovery.MmcFamily.Contains(installation.Launcher)) await WriteMmcPackAsync(installation.Launcher, installation.InstancePath, manifest, ct).ConfigureAwait(false);
-        var updated = installation with { ModpackVersion = manifest.Version, ManagedFiles = wanted.ToArray(), WriteOnceFiles = writeOnce.ToArray() };
+        foreach (var stale in stamps.Keys.Where(key => !wanted.Contains(key)).ToArray()) stamps.Remove(stale);
+        var profileHashes = selected.Where(file => PerformanceProfile.IsProfileFile(file.Path)).ToDictionary(file => file.Path, file => file.Sha256, StringComparer.OrdinalIgnoreCase);
+        var updated = installation with { Edition = installation.Edition ?? _paths.Edition, ModpackVersion = manifest.Version, ManagedFiles = wanted.ToArray(), WriteOnceFiles = writeOnce.ToArray(), VerifiedFiles = stamps, ProfilePublishedHashes = profileHashes };
         await SaveInstallationAsync(updated, ct).ConfigureAwait(false);
+        return updatedProfiles;
 
         static bool IsModJar(string relative) => relative.Replace('\\', '/').StartsWith("mods/", StringComparison.OrdinalIgnoreCase)
             && relative.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
@@ -280,6 +406,14 @@ public sealed class ExternalLauncherManager
         if (registered is null) throw new LauncherException("error.external.instanceExists", "This instance is not registered with DUSMP.");
         var start = CreateMmcStartInfo(registered);
         await StartExternalAsync(start, ct).ConfigureAwait(false);
+    }
+
+    public async Task OpenExistingLauncherAsync(ManagedInstallation installation, CancellationToken ct = default)
+    {
+        var info = Detect().First(x => x.Id == installation.Launcher);
+        var command = info.Command ?? throw new LauncherException("error.external.launchFailed", $"{info.Name} could not be found.");
+        var root = info.Root ?? Path.GetDirectoryName(installation.InstancePath)!;
+        await StartExternalAsync(command.CreateStartInfo(root), ct).ConfigureAwait(false);
     }
 
     private static async Task StartExternalAsync(ProcessStartInfo start, CancellationToken ct)
@@ -343,8 +477,33 @@ public sealed class ExternalLauncherManager
     private async Task<List<ManagedInstallation>> ReadRegistryAsync(CancellationToken ct)
     {
         if (!File.Exists(_registry)) return new();
-        await using var stream = new FileStream(_registry, FileMode.Open, FileAccess.Read, FileShare.Read, 16 * 1024, true);
-        return await JsonSerializer.DeserializeAsync<List<ManagedInstallation>>(stream, _json, ct).ConfigureAwait(false) ?? new();
+        try
+        {
+            await using var stream = new FileStream(_registry, FileMode.Open, FileAccess.Read, FileShare.Read, 16 * 1024, true);
+            return await JsonSerializer.DeserializeAsync<List<ManagedInstallation>>(stream, _json, ct).ConfigureAwait(false) ?? new();
+        }
+        catch (JsonException ex)
+        {
+            // A write cut short by a crash or power loss leaves a file of zero bytes or nothing but NULs.
+            // That must not stop the launcher: keep the damaged file aside and start from an empty list.
+            QuarantineRegistry(ex.Message);
+            return new();
+        }
+    }
+
+    private void QuarantineRegistry(string reason)
+    {
+        try
+        {
+            var aside = _registry + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+            File.Move(_registry, aside, overwrite: true);
+            Console.Error.WriteLine($"installations.json was unreadable ({reason}); kept as {Path.GetFileName(aside)}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Still unreadable next time, and the next save replaces it.
+            Console.Error.WriteLine($"installations.json was unreadable and could not be set aside: {ex.GetType().Name}");
+        }
     }
 
     private async Task SaveInstallationAsync(ManagedInstallation installation, CancellationToken ct)
@@ -358,7 +517,14 @@ public sealed class ExternalLauncherManager
             var temp = _registry + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(records, _json), new UTF8Encoding(false), ct).ConfigureAwait(false);
+                // Flushed to disk before the rename: otherwise a crash can leave the new name on a file
+                // whose contents never arrived, which is how a registry ends up as a run of NULs.
+                await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 16 * 1024, true))
+                {
+                    await output.WriteAsync(new UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(records, _json)), ct).ConfigureAwait(false);
+                    await output.FlushAsync(ct).ConfigureAwait(false);
+                    output.Flush(true);
+                }
                 File.Move(temp, _registry, true);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -379,7 +545,7 @@ public sealed class ExternalLauncherManager
         return Path.Combine(root, "instances");
     }
 
-    private static void EnsureNoLinks(string root, string path)
+    internal static void EnsureNoLinks(string root, string path)
     {
         // Never follow instance symlinks/junctions into an unmanaged player's directory.
         var current = Path.GetFullPath(path);

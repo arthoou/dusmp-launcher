@@ -1,0 +1,3 @@
+DUSMP Launcher 1.3.10
+
+- Corrigido o erro "'0x00' is an invalid start of a value" ao abrir o launcher no Windows. Esse erro vinha da lista de instalações (installations.json) que ficava corrompida, só com bytes vazios, depois de um fechamento no meio de uma gravação. Agora o launcher guarda o arquivo estragado ao lado (installations.json.corrupt-...) e continua com uma lista nova, e a lista é gravada de forma segura contra queda de energia.

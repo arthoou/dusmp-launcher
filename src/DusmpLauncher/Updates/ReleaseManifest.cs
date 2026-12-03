@@ -20,8 +20,21 @@ public sealed class ReleaseManifest
     [JsonRequired] public DateTimeOffset PublishedAt { get; init; }
     [JsonRequired] public string Notes { get; init; } = "";
     [JsonRequired] public List<ReleaseArtifact> Artifacts { get; init; } = new();
-    public static string Os => OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : "unsupported";
-    public static string Arch => RuntimeInformation.ProcessArchitecture == Architecture.X64 ? "x64" : "unsupported";
+    // The checks run the macOS update path on another system.
+    internal static string? OsOverride, ArchOverride;
+    public static string Os => OsOverride ?? (OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "macos" : "unsupported");
+    public static string Arch => ArchOverride ?? RuntimeInformation.ProcessArchitecture switch
+    {
+        Architecture.X64 => "x64",
+        // Windows and Linux only ship x64. A Mac with an Apple chip can have its own build.
+        Architecture.Arm64 when OperatingSystem.IsMacOS() => "arm64",
+        _ => "unsupported",
+    };
+
+    /// <summary>macOS has a manifest of its own, so the Windows/Linux one never changes shape.</summary>
+    public static string ManifestPath => Os == "macos" ? "/launcher/releases/stable-macos.json" : "/launcher/releases/stable.json";
+
+    public bool IsMacRelease => Artifacts.Count > 0 && Artifacts.All(x => x.Os == "macos");
     public static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -79,8 +92,23 @@ public sealed class ReleaseManifest
     {
         if (SchemaVersion != 1 || Channel != "stable" || ParseVersion(MinimumVersion) > ParseVersion(Version)
             || PublishedAt < DateTimeOffset.Parse("2020-01-01T00:00:00Z") || PublishedAt > DateTimeOffset.UtcNow.AddMinutes(10)
-            || Notes is null || Notes.Length > 16384 || Artifacts is null || Artifacts.Count != 2)
+            || Notes is null || Notes.Length > 16384 || Artifacts is null)
             throw new InvalidDataException("Invalid release metadata.");
+        if (IsMacRelease)
+        {
+            // One archive per Mac architecture, never mixed with the other systems.
+            if (Artifacts.Count > 2 || Artifacts.Select(x => x.Arch).Distinct().Count() != Artifacts.Count)
+                throw new InvalidDataException("Invalid macOS release platforms.");
+            foreach (var artifact in Artifacts)
+            {
+                if (artifact is null || artifact.Arch is not ("x64" or "arm64") || artifact.Download is not null
+                    || artifact.FileName != $"DUSMP-Launcher-{Version}-macos-{artifact.Arch}.zip")
+                    throw new InvalidDataException("Invalid macOS release archive.");
+                ValidateFile(artifact.Url, artifact.FileName, artifact.Size, artifact.Sha256, "macos", artifact.Arch);
+            }
+            return;
+        }
+        if (Artifacts.Count != 2) throw new InvalidDataException("Invalid release metadata.");
         var platforms = new HashSet<string>(StringComparer.Ordinal);
         foreach (var artifact in Artifacts)
         {
@@ -99,13 +127,14 @@ public sealed class ReleaseManifest
         }
     }
 
-    private void ValidateFile(string url, string name, long size, string hash, string os)
+    private void ValidateFile(string url, string name, long size, string hash, string os, string arch = "x64")
     {
         if (size < 1 || size > 1024L * 1024 * 1024 || !Regex.IsMatch(hash ?? "", "^[a-f0-9]{64}$")
             || !Regex.IsMatch(name ?? "", "^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$"))
             throw new InvalidDataException("Invalid release file metadata.");
         var uri = RequireOfficialUrl(url);
-        if (uri.AbsolutePath != $"/launcher/releases/{Version}/{os}-x64/{name}" || uri.Query.Length != 0)
+        var expected = os == "macos" ? $"/launcher/releases/macos/{Version}/macos-{arch}/{name}" : $"/launcher/releases/{Version}/{os}-x64/{name}";
+        if (uri.AbsolutePath != expected || uri.Query.Length != 0)
             throw new InvalidDataException("Release file is outside its versioned directory.");
     }
 
@@ -164,6 +193,12 @@ public sealed class ReleaseManifest
                 throw new InvalidDataException("The update is not a Windows x64 executable.");
             stream.Position = offset + 24;
             if (reader.ReadUInt16() != 0x20b) throw new InvalidDataException("The update is not a PE32+ executable.");
+        }
+        else if (os == "macos")
+        {
+            // The artifact is a zip; the program inside it is checked once extracted.
+            if (header[0] != 'P' || header[1] != 'K' || header[2] != 3 || header[3] != 4)
+                throw new InvalidDataException("The update is not a zip archive.");
         }
         else throw new PlatformNotSupportedException();
     }

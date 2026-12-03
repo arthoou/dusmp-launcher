@@ -11,9 +11,18 @@ The logos below identify third-party applications. DUSMP is not affiliated with 
 
 When a launcher is actually installed, the launcher shows **its own icon from this machine** rather than anything bundled here: `ExternalLauncherDiscovery` reads the `Icon=` key of the matching `.desktop` entry, resolves it through the freedesktop hicolor directories, and inlines the file as a `data:` URL. That file belongs to the user's own installation, so nothing is redistributed. Only `.svg` and `.png` are accepted, at most 192 KB, and an `Icon=` value containing a path separator is refused.
 
-## Monograms
+## Publisher logos
 
-`generic.svg` and the marks for Modrinth App, CurseForge, Minecraft Launcher, SKLauncher, TLauncher, MultiMC and GDLauncher are **original DUSMP artwork**: a rounded tile carrying the project's colour and one or two letters. They are not reproductions of any third-party logo, and they exist because those projects' real logos are not ours to ship — Modrinth's [branding policy](https://github.com/modrinth/code/blob/main/COPYING.md) and MultiMC's [branding policy](https://multimc.org/#Branding) reserve their logo rights, CurseForge's and TLauncher's and SKLauncher's marks carry no redistribution grant, GDLauncher is BUSL-licensed, and Mojang's usage guidelines do not permit shipping a Minecraft mark. A monogram avoids both a broken image and a misappropriated logo. Where a project *is* installed, the section above replaces the monogram with the genuine icon anyway.
+These files are the publishers' own marks, resized where noted, and are used only to identify each launcher. Their copyright and trademarks remain with their owners; review each publisher's terms before redistributing them outside this launcher.
+
+- `modrinth.png`: [modrinth/code](https://raw.githubusercontent.com/modrinth/code/main/apps/app/icons/icon.png), resized to 256 px.
+- `gdlauncher.png`: [gorilla-devs/GDLauncher-Carbon](https://raw.githubusercontent.com/gorilla-devs/GDLauncher-Carbon/develop/apps/desktop/build/icon.png), resized to 256 px.
+- `multimc.svg`: [MultiMC/Launcher](https://raw.githubusercontent.com/MultiMC/Launcher/develop/branding/logo.svg), unchanged.
+- `official.png`: [minecraft.net](https://www.minecraft.net/) favicon, extracted at its native 64 px.
+- `sklauncher.png`: [skmedix.pl](https://skmedix.pl/favicon.ico) favicon, extracted at its native 48 px.
+- `tlauncher.png`: [tlauncher.org](https://tlauncher.org/favicon.ico) favicon, extracted at its native 48 px.
+- `curseforge.svg`: the anvil mark from [Simple Icons](https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/curseforge.svg) in CurseForge's orange, because curseforge.com refuses automated downloads and its favicon is only 32 px.
+- `generic.svg` is original DUSMP artwork, used when a launcher is unknown.
 
 ## Integration references
 

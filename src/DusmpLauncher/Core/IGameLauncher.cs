@@ -17,6 +17,9 @@ public interface IGameLauncher
     /// <summary>Raised when the game process ends; the int is its exit code.</summary>
     event Action<int>? GameExited;
 
+    /// <summary>The same moment as <see cref="GameExited"/>, with what was found out about the run.</summary>
+    event Action<GameExitInfo>? Exited;
+
     /// <summary>
     /// Makes sure the loader named in the manifest is installed and returns the
     /// launchable version id. Cheap when already installed.
