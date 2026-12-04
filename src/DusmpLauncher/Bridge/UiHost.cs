@@ -56,7 +56,7 @@ public sealed class UiHost
         _window = new PhotinoWindow()
             .SetTitle(_languages.Translate("app.windowTitle"))
             .SetUseOsDefaultSize(false)
-            .SetSize(1100, 700)
+            .SetSize(1280, 800)
             .SetMinSize(640, 480)
             .SetResizable(true)
             .SetChromeless(false)
@@ -110,6 +110,7 @@ public sealed class UiHost
             },
             openSkinWindow: () => OpenChildWindow("profile.html", "profile.title", 920, 620),
             openLogsWindow: () => OpenChildWindow("logs.html", "logs.title", 900, 560),
+            openModsWindow: tab => OpenChildWindow("mods.html", "installedMods.title", 1000, 700, tab),
             chooseMods: () => _window!.ShowOpenFileAsync(
                 _languages.Translate("installedMods.upload"), GetDownloadsDirectory(),
                 multiSelect: true, new[] { ("Minecraft mods (.jar)", new[] { "*.jar" }) }),
@@ -122,6 +123,28 @@ public sealed class UiHost
             });
 
         _window.RegisterWebMessageReceivedHandler((_, message) => _bridge!.HandleMessage(message));
+
+        // Every child window runs a message loop nested inside this one's, and closing
+        // a window only ends the innermost loop. Closing this window while a child is
+        // open would end the child's loop and leave the process alive with no window,
+        // so the launcher could never be opened again. The children go first, and the
+        // main window closes once their loops have unwound.
+        _window.RegisterWindowClosingHandler((_, _) =>
+        {
+            var open = _childWindows.Values.ToList();
+            if (open.Count == 0) return false;
+            foreach (var child in open)
+            {
+                try { child.Close(); } catch (Exception) { /* already gone */ }
+            }
+            _childWindows.Clear();
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(400).ConfigureAwait(false);
+                Close();
+            });
+            return true;
+        });
         _bridge.UiInitialized += () => UiInitialized?.Invoke();
 
         // Fires once the WebView exists, which is the earliest point at which
@@ -147,7 +170,7 @@ public sealed class UiHost
     /// every window has its own <c>window.external</c>, so one page cannot
     /// receive another's replies.
     /// </summary>
-    private void OpenChildWindow(string page, string titleKey, int width, int height)
+    private void OpenChildWindow(string page, string titleKey, int width, int height, string? tab = null)
     {
         if (_window is null) return;
 
@@ -156,7 +179,14 @@ public sealed class UiHost
             // Bringing the existing one forward beats stacking duplicates.
             if (_childWindows.TryGetValue(page, out var existing))
             {
-                try { existing.SetTopMost(true).SetTopMost(false); return; }
+                try
+                {
+                    existing.SetTopMost(true).SetTopMost(false);
+                    // A window that is already open cannot be re-navigated, so it is told which tab was asked for.
+                    if (tab is not null)
+                        existing.SendWebMessage(System.Text.Json.JsonSerializer.Serialize(BridgeEvent.Create("modsTab", new { tab }), BridgeProtocol.Json));
+                    return;
+                }
                 catch (Exception) { _childWindows.Remove(page); }
             }
 
@@ -193,12 +223,21 @@ public sealed class UiHost
                             multiSelect: false,
                             new[] { ("PNG", new[] { "*.png" }) }).ConfigureAwait(false);
                         return files?.FirstOrDefault();
-                    });
+                    },
+                    chooseMods: () => child.ShowOpenFileAsync(
+                        _languages.Translate("installedMods.upload"), GetDownloadsDirectory(),
+                        multiSelect: true, new[] { ("Minecraft mods (.jar)", new[] { "*.jar" }) }));
 
                 child.RegisterWebMessageReceivedHandler((_, message) => childBridge.HandleMessage(message));
                 child.RegisterWindowClosingHandler((_, _) => { _childWindows.Remove(page); return false; });
 
                 _childWindows[page] = child;
+                // The tab travels as a message once the page is listening, not as a
+                // query string: the page URL stays exactly the plain one that the
+                // other windows load, which is the one WebView2 is known to serve.
+                if (tab is not null)
+                    childBridge.UiInitialized += () => child.SendWebMessage(
+                        System.Text.Json.JsonSerializer.Serialize(BridgeEvent.Create("modsTab", new { tab }), BridgeProtocol.Json));
                 child.Load(new Uri(EmbeddedAssets.EntryPoint, page));
                 child.WaitForClose();
             }

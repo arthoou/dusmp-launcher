@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DUSMP</title>
+  <link rel="stylesheet" href="app://launcher/css/app.css">
+  <link rel="stylesheet" href="app://launcher/css/installed-mods.css">
+  <link rel="stylesheet" href="app://launcher/css/mods-window.css">
+</head>
+<body class="mods-window">
+  <main class="mods-shell">
+    <div class="panel">
+      <header class="mods-head">
+        <div class="mods-head-text">
+          <h1 class="panel-title" data-i18n="installedMods.title"></h1>
+          <p class="panel-sub" id="mods-subtitle"></p>
+        </div>
+        <div class="mods-tabs" role="tablist">
+          <button type="button" class="mods-tab" role="tab" id="tab-installed" aria-controls="pane-installed" data-i18n="installedMods.title"></button>
+          <button type="button" class="mods-tab" role="tab" id="tab-optional" aria-controls="pane-optional" data-i18n="onboarding.optionalMods.title"></button>
+        </div>
+      </header>
+
+      <section class="mods-pane" id="pane-installed" role="tabpanel" aria-labelledby="tab-installed">
+        <div class="installed-mods-toolbar">
+          <label class="sr-only" for="installed-mods-search" data-i18n="installedMods.search"></label>
+          <input type="search" class="search-input" id="installed-mods-search" autocomplete="off" spellcheck="false" data-i18n-placeholder="installedMods.search">
+          <span class="installed-mods-count" id="installed-mods-count"></span>
+          <button type="button" class="btn btn-primary btn-small" id="installed-mods-upload" data-i18n="installedMods.upload"></button>
+        </div>
+        <p class="installed-mods-status" id="installed-mods-status" role="status" aria-live="polite" hidden></p>
+        <div class="installed-mods-table-scroll">
+          <table class="installed-mods-table">
+            <thead><tr>
+              <th scope="col" data-i18n="installedMods.project"></th>
+              <th scope="col" data-i18n="installedMods.version"></th>
+              <th scope="col" class="installed-mods-actions" data-i18n="installedMods.actions"></th>
+            </tr></thead>
+            <tbody id="installed-mods-list"></tbody>
+          </table>
+          <p class="installed-mods-empty" id="installed-mods-empty" data-i18n="installedMods.empty" hidden></p>
+        </div>
+        <p class="field-hint installed-mods-hint" data-i18n="installedMods.hint"></p>
+      </section>
+
+      <section class="mods-pane screen-mods" id="pane-optional" role="tabpanel" aria-labelledby="tab-optional" hidden>
+        <div class="mods-list" id="mods-list"></div>
+        <p class="picker-empty" id="mods-empty" data-i18n="onboarding.optionalMods.none" hidden></p>
+        <p class="mods-total" id="mods-total"></p>
+      </section>
+    </div>
+  </main>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <script defer src="app://launcher/js/mods.js"></script>
+</body>
+</html>

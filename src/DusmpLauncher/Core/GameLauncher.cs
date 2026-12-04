@@ -366,7 +366,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
             FullScreen = settings.Fullscreen,
             GameLauncherName = LauncherBrand,
             GameLauncherVersion = LauncherVersion,
-            ExtraJvmArguments = ParseJvmArguments(settings, useLowMemoryTuning),
+            ExtraJvmArguments = ParseJvmArguments(settings, useLowMemoryTuning, maxRam),
         };
 
         // --width/--height alongside fullscreen only confuses the game, so the
@@ -402,7 +402,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
 
         OpenLogFile(versionId);
         _startedUtc = DateTime.UtcNow.AddSeconds(-2);
-        AppendLog($"[launcher] jvm: -Xms{minRam}m -Xmx{maxRam}m {string.Join(' ', JvmPresets.BuildArguments(settings, useLowMemoryTuning))}", isError: false);
+        AppendLog($"[launcher] jvm: -Xms{minRam}m -Xmx{maxRam}m {string.Join(' ', JvmPresets.BuildArguments(settings, useLowMemoryTuning, maxRam))}", isError: false);
 
         foreach (var repaired in ConfigRepair.RemoveEmptyJson(_gamePath.BasePath))
             AppendLog($"[launcher] removed empty config {repaired}; the mod recreates it with defaults", isError: false);
@@ -725,11 +725,11 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
     /// Keeps quoted custom values together, then applies the selected preset's
     /// collector policy without overriding the adjustable memory controls.
     /// </summary>
-    private static IEnumerable<MArgument> ParseJvmArguments(GameSettings settings, bool useLowMemoryTuning)
+    private static IEnumerable<MArgument> ParseJvmArguments(GameSettings settings, bool useLowMemoryTuning, int maxRamMb)
     {
         try
         {
-            return JvmPresets.BuildArguments(settings, useLowMemoryTuning)
+            return JvmPresets.BuildArguments(settings, useLowMemoryTuning, maxRamMb)
                 .Select(token => new MArgument(token))
                 .ToArray();
         }

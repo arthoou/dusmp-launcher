@@ -11,8 +11,6 @@
   let settingsJvmPreset = null, settingsMinRamMb = 512, wantsSettings = false;
   let syncBusy = false, packImportBusy = false;
   let settingsTab = 'general', updatePoll = null, updateRefreshInFlight = false, savingBackgroundOptions = false;
-  let installedMods = [], installedModSwitches = [], installedModsLoading = false, installedModsMutating = false;
-  let installedModsReturn = 'main', installedModsError = '', installedModsRequest = 0;
   const $ = id => document.getElementById(id);
   // ?? rather than ||: several subtitles are deliberately empty, and an
   // empty string falling through printed the raw key on screen. A key that
@@ -36,7 +34,6 @@
     document.querySelectorAll('[data-i18n-alt]').forEach(e => e.alt = t(e.dataset.i18nAlt));
     document.querySelectorAll('[data-i18n-title]').forEach(e => e.title = t(e.dataset.i18nTitle));
     document.title = t('app.windowTitle');
-    if (uiScreen === 'installed-mods') renderInstalledMods();
   }
   // Hours played in the corner of the home screen: one row per edition and the total.
   const formatPlayTime = seconds => {
@@ -94,7 +91,6 @@
       $('setup-background').checked = state.backgroundUpdatesEnabled === true;
       renderDevicePreset();
     }
-    if (name === 'installed-mods') loadInstalledMods();
   }
   function event(name, payload) {
     if (name === 'screen') renderState(payload);
@@ -119,7 +115,7 @@
   // Display names for the launchers DUSMP can hand sign-in to.
   const externalNames = { modrinth: 'Modrinth App', curseforge: 'CurseForge', prism: 'Prism Launcher', official: 'Minecraft Launcher', multimc: 'MultiMC', polymc: 'PolyMC' };
   function renderState(s) {
-    const oldScreen = state.screen, wasReady = state.readyToPlay; state = s || state;
+    const oldScreen = state.screen; state = s || state;
     renderPlayTime();
     if (uiScreen === 'onboarding-optional-mods')
       $('mods-back').hidden = !editingSettings && !state.firstLaunch && state.screen === 'onboarding-optional-mods';
@@ -152,8 +148,6 @@
     $('btn-accounts').hidden = external;
     text('settings-mods-value', (state.optionalMods || mods).filter(x => x.enabled).length);
     renderDevicePreset();
-    updateInstalledModControls();
-    if (uiScreen === 'installed-mods' && state.readyToPlay === true && wasReady !== true) loadInstalledMods();
     if (state.progress) queueProgress(state.progress);
     if (state.servers) onceChanged('servers', state.servers, renderServers);
     if (state.news) onceChanged('news', state.news, renderNews);
@@ -523,89 +517,6 @@
   function installedModEditsAllowed() {
     return !['preparing', 'launching', 'running'].includes(state.gameState) && state.readyToPlay === true;
   }
-  function updateInstalledModControls() {
-    const busy = !installedModEditsAllowed();
-    const disabled = busy || installedModsLoading || installedModsMutating;
-    $('installed-mods-upload').disabled = disabled;
-    for (const input of installedModSwitches) input.disabled = disabled;
-    const message = installedModsLoading ? t('installedMods.loading')
-      : installedModsError || (installedModsMutating ? t('installedMods.saving') : busy ? t('error.mods.busy') : '');
-    text('installed-mods-status', message);
-    $('installed-mods-status').hidden = !message;
-  }
-  async function loadInstalledMods() {
-    const request = ++installedModsRequest;
-    installedModsLoading = true; installedModsError = '';
-    updateInstalledModControls();
-    try {
-      const result = await send('getInstalledMods');
-      if (request !== installedModsRequest) return;
-      installedMods = Array.isArray(result) ? result : [];
-    } catch (e) {
-      if (request !== installedModsRequest) return;
-      installedModsError = e?.key && table[e.key] ? t(e.key) : e?.message || t('error.mods.failed');
-    } finally {
-      if (request === installedModsRequest) { installedModsLoading = false; renderInstalledMods(); }
-    }
-  }
-  function renderInstalledMods() {
-    const list = $('installed-mods-list');
-    list.replaceChildren(); installedModSwitches = [];
-    const query = String($('installed-mods-search').value || '').toLocaleLowerCase().trim();
-    const visible = installedMods.filter(mod => `${mod.name || ''} ${mod.fileName || ''} ${mod.version || ''}`.toLocaleLowerCase().includes(query));
-    for (const mod of visible) {
-      const row = document.createElement('tr');
-      row.className = mod.enabled ? '' : 'installed-mod-disabled';
-      const projectCell = document.createElement('td');
-      const project = document.createElement('div'); project.className = 'installed-mod-project';
-      const icon = document.createElement('img'); icon.className = 'installed-mod-icon'; icon.alt = ''; icon.loading = 'lazy';
-      icon.src = safeUrl(mod.icon, 'app://launcher/assets/mod-generic.svg');
-      icon.onerror = () => { icon.onerror = null; icon.src = 'app://launcher/assets/mod-generic.svg'; };
-      const details = document.createElement('div');
-      const name = document.createElement('span'); name.className = 'installed-mod-name'; name.textContent = mod.name || mod.fileName || '';
-      const status = document.createElement('span'); status.className = 'installed-mod-state'; status.textContent = t(mod.enabled ? 'installedMods.enabled' : 'installedMods.disabled');
-      details.append(name, status); project.append(icon, details); projectCell.append(project);
-      const versionCell = document.createElement('td');
-      const version = document.createElement('span'); version.className = 'installed-mod-version'; version.textContent = mod.version || '—';
-      const file = document.createElement('span'); file.className = 'installed-mod-filename'; file.textContent = mod.fileName || ''; file.dir = 'ltr';
-      versionCell.append(version, file);
-      const actions = document.createElement('td'); actions.className = 'installed-mods-actions';
-      const toggle = document.createElement('label'); toggle.className = 'installed-mod-toggle';
-      const input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!mod.enabled;
-      input.setAttribute('role', 'switch');
-      input.setAttribute('aria-label', t(mod.enabled ? 'installedMods.disable' : 'installedMods.enable', { name: mod.name || mod.fileName || '' }));
-      input.addEventListener('change', () => setInstalledModEnabled(mod, input.checked));
-      const track = document.createElement('span'); track.className = 'installed-mod-toggle-track'; track.setAttribute('aria-hidden', 'true');
-      toggle.append(input, track); actions.append(toggle); installedModSwitches.push(input);
-      row.append(projectCell, versionCell, actions); list.append(row);
-    }
-    text('installed-mods-count', t('installedMods.count', { count: installedMods.length }));
-    text('installed-mods-empty', t(query && installedMods.length ? 'installedMods.noResults' : 'installedMods.empty'));
-    $('installed-mods-empty').hidden = installedModsLoading || visible.length > 0;
-    updateInstalledModControls();
-  }
-  async function setInstalledModEnabled(mod, enabled) {
-    if (installedModsMutating || !installedModEditsAllowed()) { renderInstalledMods(); return; }
-    installedModsMutating = true; installedModsError = ''; updateInstalledModControls();
-    try {
-      const result = await send('setInstalledModEnabled', { fileName: mod.fileName, enabled });
-      installedMods = Array.isArray(result) ? result : installedMods;
-    } catch (e) { showError(e); }
-    finally { installedModsMutating = false; renderInstalledMods(); }
-  }
-  async function importInstalledMods() {
-    if (installedModsMutating || !installedModEditsAllowed()) return;
-    installedModsMutating = true; installedModsError = ''; updateInstalledModControls();
-    const existing = new Set(installedMods.map(mod => mod.fileName));
-    try {
-      const result = await send('importMods');
-      if (Array.isArray(result)) {
-        installedMods = result;
-        if (result.some(mod => !existing.has(mod.fileName))) toast(t('installedMods.imported'));
-      }
-    } catch (e) { showError(e); }
-    finally { installedModsMutating = false; renderInstalledMods(); }
-  }
   function updatePackImportControls() {
     const disabled = packImportBusy || !installedModEditsAllowed();
     $('btn-import-shaders').disabled = disabled;
@@ -926,7 +837,7 @@
   bind('btn-device-fallback', async () => { if (authCancelPromise) return; await cancelMicrosoftLogin(); await loginMicrosoft({ useDeviceCode: true }); });
   bind('btn-cancel-device', () => cancelMicrosoftLogin());
   bind('mods-continue', async () => { if (editingSettings) return screen('settings'); await send('finishOnboarding'); await refreshState(); });
-  bind('btn-optional-mods', () => { editingSettings = false; screen('onboarding-optional-mods'); });
+  bind('btn-optional-mods', () => send('openModsWindow', { tab: 'optional' }));
   bind('btn-import-shaders', () => importPack('shaders'));
   bind('btn-import-resource-pack', () => importPack('resourcePack'));
   bind('btn-sync', async () => {
@@ -1075,10 +986,8 @@
   bind('btn-logs', () => send('openLogsWindow'));
   bind('btn-crash-collect', async () => { await send('collectCrashLogs'); toast(t('crash.collected')); });
   bind('btn-crash-dismiss', async () => { await send('dismissCrashDiagnosis'); await refreshState(); });
-  bind('btn-installed-mods', () => { installedModsReturn = uiScreen === 'settings' ? 'settings' : 'main'; screen('installed-mods'); });
-  bind('installed-mods-back', () => screen(installedModsReturn === 'settings' ? 'settings' : state.screen || 'main'));
-  bind('installed-mods-upload', importInstalledMods);
-  $('installed-mods-search').oninput = renderInstalledMods;
+  // Installed and optional mods live in a window of their own, like the skin editor.
+  bind('btn-installed-mods', () => send('openModsWindow', { tab: 'installed' }));
   bind('edition-back', () => goBack('onboarding-country'));
   bind('btn-add-account', () => { closeDrawer(); resetAuth(); $('offline-panel').hidden = true; screen('onboarding-account'); });
   function toggleDrawerFromChip() { drawerOpen ? closeDrawer() : openDrawer(); }
@@ -1121,7 +1030,7 @@
   bind('settings-device-btn', () => screen('onboarding-device'));
   bind('settings-account-btn', () => { if (state.playMode === 'external') return screen('onboarding-external-launcher'); resetAuth(); $('offline-panel').hidden = true; screen('onboarding-account'); });
   bind('settings-logout-btn', async () => { editingSettings = false; await send('logout'); });
-  bind('settings-mods-btn', () => { text('mods-continue', t('common.done')); screen('onboarding-optional-mods'); });
+  bind('settings-mods-btn', () => send('openModsWindow', { tab: 'optional' }));
   bind('btn-repair', async () => { editingSettings = false; screen('main'); await send('repairInstallation'); });
   // Destructive, so it asks once in place rather than firing on the first click.
   // A second click within the window confirms; anything else cancels it.

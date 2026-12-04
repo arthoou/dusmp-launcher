@@ -32,7 +32,7 @@ ReadAsset(flagUrl, "image/svg+xml");
 if (OperatingSystem.IsWindows())
 {
     Require(html.Contains("http://localhost/js/app.js"), "The Windows entry point lost its intercepted asset origin.");
-    foreach (var path in new[] { "index.html", "profile.html", "css/app.css", "js/app.js", "js/profile.js" })
+    foreach (var path in new[] { "index.html", "profile.html", "mods.html", "css/app.css", "js/app.js", "js/profile.js", "js/mods.js" })
     {
         using var stream = assets.Resolve(assets, EmbeddedAssets.Scheme, AssetUrl(path), out _);
         using var reader = new StreamReader(stream!);
@@ -68,6 +68,15 @@ foreach (var invalid in new[] { "file:///etc/passwd", $"{EmbeddedAssets.Scheme}:
 var skinPage = ReadAsset(new Uri(EmbeddedAssets.EntryPoint, "profile.html").AbsoluteUri, "text/html");
 Require(skinPage.Contains("player-model", StringComparison.Ordinal), "The skin window page lost its model container.");
 Require(skinPage.Contains("js/profile.js", StringComparison.Ordinal), "The skin window page does not load its script.");
+// The mods window is a page of its own too.
+var modsPage = ReadAsset(new Uri(EmbeddedAssets.EntryPoint, "mods.html").AbsoluteUri, "text/html");
+Require(modsPage.Contains("installed-mods-list", StringComparison.Ordinal) && modsPage.Contains("mods-list", StringComparison.Ordinal), "The mods window page lost its lists.");
+Require(modsPage.Contains("js/mods.js", StringComparison.Ordinal), "The mods window page does not load its script.");
+foreach (Match match in Regex.Matches(modsPage, "(?:src|href)=\"((?:app|http)://[^\"]+)\""))
+{
+    using var stream = assets.Resolve(assets, EmbeddedAssets.Scheme, match.Groups[1].Value, out _);
+    Require(stream is not null && stream.Length > 0, $"Unresolved mods window asset: {match.Groups[1].Value}");
+}
 foreach (Match match in Regex.Matches(skinPage, "(?:src|href)=\"((?:app|http)://[^\"]+)\""))
 {
     using var stream = assets.Resolve(assets, EmbeddedAssets.Scheme, match.Groups[1].Value, out _);

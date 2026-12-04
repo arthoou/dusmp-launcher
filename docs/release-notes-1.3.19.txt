@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.19
+
+- Correção: a janela de Mods podia abrir toda preta em alguns PCs com Windows. Ela agora carrega pela mesma URL simples das janelas de skin e logs, e qualquer erro de script aparece na tela em vez de deixar a janela vazia.
+- Inclui tudo da 1.3.18 (memória, janelas extras, animação de carregamento sem listras, prévia da skin).

@@ -23,6 +23,7 @@ public sealed class WebBridge
     private readonly Func<Task<string?>> _choosePng;
     private readonly Action _openSkinWindow;
     private readonly Action _openLogsWindow;
+    private readonly Action<string> _openModsWindow;
     private readonly Func<Task<string[]?>> _chooseMods;
     private readonly Func<PackKind, Task<string?>> _choosePack;
 
@@ -43,7 +44,8 @@ public sealed class WebBridge
         Action? openLogsWindow = null,
         Func<Task<string[]?>>? chooseMods = null,
         Func<string, Task<string?>>? chooseExternalProfile = null,
-        Func<PackKind, Task<string?>>? choosePack = null)
+        Func<PackKind, Task<string?>>? choosePack = null,
+        Action<string>? openModsWindow = null)
     {
         _core = core;
         _languages = languages;
@@ -55,6 +57,7 @@ public sealed class WebBridge
         _choosePng = choosePng ?? (() => Task.FromResult<string?>(null));
         _openSkinWindow = openSkinWindow ?? (() => { });
         _openLogsWindow = openLogsWindow ?? (() => { });
+        _openModsWindow = openModsWindow ?? (_ => { });
         _chooseMods = chooseMods ?? (() => Task.FromResult<string[]?>(null));
         _choosePack = choosePack ?? (_ => Task.FromResult<string?>(null));
 
@@ -319,6 +322,10 @@ public sealed class WebBridge
 
             case BridgeProtocol.Commands.OpenSkinWindow:
                 _openSkinWindow();
+                return null;
+
+            case BridgeProtocol.Commands.OpenModsWindow:
+                _openModsWindow(OptionalString(request, "tab") == "optional" ? "optional" : "installed");
                 return null;
 
             case BridgeProtocol.Commands.OpenLogsWindow:

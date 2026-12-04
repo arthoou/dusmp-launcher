@@ -316,9 +316,11 @@ const find = (parts, test) => parts.find(test);
       assert.ok(v >= 0.7 - 1e-9 && v <= 1 + 1e-9, `${set}-${face} outside the 0.7 to 1.0 the rig can produce`);
     }
   }
-  // Painting black at 1 - brightness is the same as multiplying by it, and
-  // unlike a filter it cannot flatten the 3D scene.
-  assert.match(css, /opacity: calc\(1 - var\(--shade, 1\)\)/, 'The shading veil must darken by 1 - brightness');
+  // The shade multiplies the texture itself, so a transparent texel stays
+  // transparent. A black veil over the whole face left a dark halo around every
+  // sleeve and hat box.
+  assert.match(css, /\.face > i \{ filter: brightness\(var\(--shade, 1\)\); \}/, 'The shading must be a brightness filter on the texture element');
+  assert.doesNotMatch(css, /\.face::after/, 'No veil may be painted over a whole face');
   // A face is one flat quad: left in 3D, its texture and veil keep their own
   // backface-visibility and draw straight through the faces in front of them.
   assert.match(css, /\.screen-profile \.face \{[^}]*transform-style: flat;/s, 'A face must be flat so backface culling covers its contents');

@@ -13,6 +13,17 @@ public static class JvmPresets
     public const string Smooth = "smooth";
     public const int ProfileRevision = 1;
 
+    /// <summary>
+    /// Where ZGC starts collecting hard, while -Xmx stays the real ceiling. A collector
+    /// that is only told "up to 15 GB" fills 15 GB before it bothers to clean, which left a
+    /// 32 GB PC with nothing free. With a soft limit it keeps the game near this size and
+    /// only goes past it when an allocation really needs the room.
+    /// </summary>
+    public const int SmoothSoftMaxHeapMb = 6144;
+
+    /// <summary>Seconds ZGC waits before giving unused heap back to the system (its default is 300).</summary>
+    private const int SmoothUncommitDelaySeconds = 60;
+
     private static readonly HashSet<string> CollectorOptions = new(StringComparer.Ordinal)
     {
         "UseG1GC", "UseZGC", "UseSerialGC", "UseParallelGC", "UseParallelOldGC",
@@ -56,7 +67,7 @@ public static class JvmPresets
     /// MLaunchOption's memory fields, and the preset owns collector selection.
     /// Legacy configurations without a preset retain their original arguments.
     /// </summary>
-    public static IReadOnlyList<string> BuildArguments(GameSettings settings, bool useLowMemoryTuning = true)
+    public static IReadOnlyList<string> BuildArguments(GameSettings settings, bool useLowMemoryTuning = true, int maxRamMb = 0)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var custom = string.IsNullOrWhiteSpace(settings.ExtraJvmArgs)
@@ -73,6 +84,11 @@ public static class JvmPresets
         {
             arguments.Add("-XX:+UseZGC");
             arguments.Add("-XX:+ZGenerational");
+            // A player's own value for either one wins; a heap that is already small needs no soft limit.
+            if (!custom.Any(IsZgcSizing("SoftMaxHeapSize")) && maxRamMb > SmoothSoftMaxHeapMb)
+                arguments.Add($"-XX:SoftMaxHeapSize={SmoothSoftMaxHeapMb}m");
+            if (!custom.Any(IsZgcSizing("ZUncommitDelay")))
+                arguments.Add($"-XX:ZUncommitDelay={SmoothUncommitDelaySeconds}");
         }
         else
         {
@@ -107,6 +123,9 @@ public static class JvmPresets
         if (!custom.Any(x => x.EndsWith("PrintCodeCache", StringComparison.Ordinal))) result.Add("-XX:+PrintCodeCache");
         return result;
     }
+
+    private static Func<string, bool> IsZgcSizing(string name) => argument =>
+        argument.StartsWith("-XX:", StringComparison.Ordinal) && argument[4..].TrimStart('+', '-').StartsWith(name, StringComparison.Ordinal);
 
     private static bool IsCodeCacheSetting(string argument) =>
         argument.Contains("CodeCache", StringComparison.Ordinal) && !argument.EndsWith("PrintCodeCache", StringComparison.Ordinal)

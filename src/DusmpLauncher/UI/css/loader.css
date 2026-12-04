@@ -1,30 +1,22 @@
-/* The launcher's one piece of motion, specified by hand and kept byte-for-byte.
-   Only the ink colour is parameterised: the original #000 is invisible on the
-   near-black launcher background, so it resolves through --loader-ink. Do not
-   restyle the sizes, the keyframe name or the timing — they were chosen, not
-   generated, and every other animation in the app defers to this one. */
+/* DUSMP particle loader: HTML + CSS, no JavaScript. Square particles that
+   morph between shapes. It is decorative; the live region next to it
+   (#loading-stage) is what tells a screen reader the launcher is busy, so the
+   wrapper is hidden from the accessibility tree in HTML.
 
-:root {
-  --loader-ink: #ffb829;
-}
+   Each particle is 9px scaled down to .6 / .72 and the grid they sit on is 5px / 6px apart,
+   so neighbours overlap by about .4px. At exactly the grid's size the anti-aliased edges of two
+   squares left a faint grid of lines (vertical, horizontal, diagonal while moving) across the
+   shapes. */
 
-/* HTML: <div class="loader"></div> */
-.loader {
-  height: 9px;
-  width: 60px;
-  --c:no-repeat linear-gradient(var(--loader-ink) 0 0);
-  background: var(--c), var(--c), var(--c), var(--c);
-  background-size: 26% 3px;
-  animation: l6 1s infinite;
+.du-v7{position:relative;width:160px;height:160px;--cycle:4.8s;flex:none}
+.du-v7 i{position:absolute;left:50%;top:50%;width:9px;height:9px;margin:-4.5px;display:block;animation:du-v7-morph var(--cycle) linear infinite;will-change:transform;border-radius:0;background:var(--c0)}
+@keyframes du-v7-morph{
+  0%,7.49%{transform:translate(var(--x0),var(--y0)) scale(.6);background:var(--c0);border-radius:0}
+  7.5%,14.99%{transform:translate(var(--x1),var(--y1)) scale(.6);background:var(--c1);border-radius:0}
+  15%,22.49%{transform:translate(var(--x2),var(--y2)) scale(.6);background:var(--c2);border-radius:0}
+  22.5%,30%{transform:translate(var(--x3),var(--y3)) scale(.6);background:var(--c3);border-radius:0;animation-timing-function:cubic-bezier(.35,0,.15,1)}
+  43%,53%{transform:translate(var(--dx),var(--dy)) scale(1.25);background:var(--dc);border-radius:0;animation-timing-function:cubic-bezier(.35,0,.15,1)}
+  69%,81%{transform:translate(var(--fx),var(--fy)) scale(.72);background:var(--fc);border-radius:0;animation-timing-function:cubic-bezier(.4,0,.2,1)}
+  96%,100%{transform:translate(var(--x0),var(--y0)) scale(.6);background:var(--c0);border-radius:0}
 }
-@keyframes l6 {
-  0%,
-  70%,
-  100%  {background-position: calc(0*100%/3) 50%,calc(1*100%/3) 50% ,calc(2*100%/3) 50%,calc(3*100%/3) 50% }
-  23.33%{background-position: calc(0*100%/3) 0  ,calc(1*100%/3) 100%,calc(2*100%/3) 0  ,calc(3*100%/3) 100%}
-  46.67%{background-position: calc(1*100%/3) 0  ,calc(0*100%/3) 100%,calc(3*100%/3) 0  ,calc(2*100%/3) 100%}
-  69.99%{background-position: calc(1*100%/3) 50%,calc(0*100%/3) 50% ,calc(3*100%/3) 50%,calc(2*100%/3) 50% }
-}
-
-/* The loader is decorative: a reader that cannot see it is told "busy" by the
-   live region next to it, so it is hidden from the accessibility tree in HTML. */
+@media(prefers-reduced-motion:reduce){.du-v7 i{animation:none;transform:translate(var(--dx),var(--dy)) scale(1.25);background:var(--dc);border-radius:0}}

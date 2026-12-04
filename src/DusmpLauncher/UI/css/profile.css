@@ -121,7 +121,10 @@
     calc(var(--v) * var(--sy, 1) * var(--skin-scale) * -1);
   /* Without this the browser smooths a 64px texture blown up 7x into mush. */
   image-rendering: pixelated;
-  transform: scale(var(--fx, 1), var(--fy, 1));
+  /* A hair over 1: neighbouring faces overlap by a fraction of a screen pixel,
+     so the anti-aliased edge of one no longer lets the background show between
+     it and the next as a dotted seam. */
+  transform: scale(calc(var(--fx, 1) * 1.006), calc(var(--fy, 1) * 1.006));
 }
 
 /* Minecraft stores every underside upside down. */
@@ -135,14 +138,14 @@
    n·L) of its texture colour. Painting black over it at 1 - brightness is the
    same multiplication, and unlike filter: brightness() it cannot flatten the
    3D scene. The script publishes one set of six values per moving group. */
-.screen-profile .face::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: #000;
-  opacity: calc(1 - var(--shade, 1));
-  pointer-events: none;
-}
+/* The veil used to be a black ::after covering the whole face. A second-layer
+   face is mostly transparent texture, and the veil painted over that too: a
+   dark halo in the shape of every sleeve and hat box. The darkening now lives on
+   the texture element itself, where it only ever touches pixels the skin
+   actually has. brightness() multiplies the colour exactly as the veil did and
+   leaves alpha alone; it sits on a leaf of a flat face, so the 3D scene above
+   it is untouched. */
+.screen-profile .face > i { filter: brightness(var(--shade, 1)); }
 
 .screen-profile .part > .front  { --shade: var(--s0-front); }
 .screen-profile .part > .back   { --shade: var(--s0-back); }

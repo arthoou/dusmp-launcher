@@ -59,6 +59,9 @@ public static class BridgeProtocol
         public const string ResetInstallation = "resetInstallation";
         public const string OpenSkinWindow = "openSkinWindow";
 
+        /// <summary>The window with installed and optional mods; the payload says which tab to show.</summary>
+        public const string OpenModsWindow = "openModsWindow";
+
         /// <summary>The window that shows the game's output, and the output itself.</summary>
         public const string OpenLogsWindow = "openLogsWindow";
         public const string GetGameLog = "getGameLog";

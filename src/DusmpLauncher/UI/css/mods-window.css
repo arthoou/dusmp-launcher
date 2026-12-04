@@ -1,0 +1,49 @@
+/* Window for installed and optional mods. Same idea as the skin window: it opens
+   beside the launcher, so the player can flip switches while the main window
+   keeps showing the game's state. */
+
+html:has(body.mods-window), body.mods-window { height: 100%; margin: 0; overflow: hidden; }
+
+.mods-shell {
+  height: 100%;
+  display: flex;
+  padding: clamp(12px, 2vh, 22px) clamp(12px, 2vw, 24px);
+  box-sizing: border-box;
+}
+
+body.mods-window .panel {
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mods-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
+.mods-head .panel-title { margin: 0 0 4px; }
+.mods-head .panel-sub { min-height: 1.4em; }
+
+.mods-tabs { display: flex; gap: 6px; padding: 4px; background: #ffffff09; border: 1px solid var(--line); border-radius: 12px; flex: none; }
+.mods-tab { border: 0; background: none; color: var(--muted); font-weight: 650; padding: 8px 16px; border-radius: 9px; cursor: pointer; }
+.mods-tab:hover { color: #fff; }
+.mods-tab[aria-selected="true"] { background: var(--gold); color: #1d1607; }
+.mods-tab:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.mods-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mods-pane[hidden] { display: none; }
+
+/* The table takes whatever height the window has instead of the fixed cap it
+   has on the main screen. */
+body.mods-window .installed-mods-table-scroll { flex: 1; max-height: none; min-height: 0; }
+body.mods-window .installed-mods-toolbar { flex: none; }
+body.mods-window .installed-mods-toolbar .search-input { flex: 1; }
+body.mods-window .installed-mods-hint { flex: none; }
+
+#pane-optional .mods-list { flex: 1; min-height: 0; max-height: none; }
+#pane-optional .mods-total { flex: none; margin: 12px 0 0; }
+
+@media (max-width: 680px) {
+  .mods-head { flex-direction: column; gap: 12px; }
+}

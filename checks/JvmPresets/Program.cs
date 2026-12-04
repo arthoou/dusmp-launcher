@@ -27,6 +27,19 @@ Require(settings.JvmPreset == JvmPresets.LowEnd && settings.MinRamMb == 1024 && 
 Require(settings.ExtraJvmArgs == "-Dpack.setting=retained", "Selecting a preset must preserve the player's custom arguments.");
 var arguments = JvmPresets.BuildArguments(settings);
 Require(arguments.Contains("-XX:+UseG1GC") && !arguments.Contains("-XX:+UseZGC"), "Low-end must select only G1.");
+// Smooth: ZGC keeps the real ceiling (-Xmx) but is told to stay near 6 GB and to give memory back sooner.
+var smooth = new GameSettings { JvmPreset = JvmPresets.Smooth, MinRamMb = 2048, ExtraJvmArgs = "-Dkeep=1" };
+var smoothBig = JvmPresets.BuildArguments(smooth, true, 15737);
+Require(smoothBig.Contains("-XX:+UseZGC") && smoothBig.Contains("-XX:SoftMaxHeapSize=6144m") && smoothBig.Contains("-XX:ZUncommitDelay=60") && smoothBig.Contains("-Dkeep=1"),
+    "A big Smooth heap gets a soft limit and a quicker uncommit.");
+Require(!smoothBig.Any(x => x.StartsWith("-Xmx", StringComparison.Ordinal)), "The soft limit must not replace the heap ceiling.");
+Require(!JvmPresets.BuildArguments(smooth, true, 4096).Any(x => x.Contains("SoftMaxHeapSize")), "A heap that is already small needs no soft limit.");
+var smoothOwn = new GameSettings { JvmPreset = JvmPresets.Smooth, ExtraJvmArgs = "-XX:SoftMaxHeapSize=10g -XX:ZUncommitDelay=5" };
+var smoothOwnArgs = JvmPresets.BuildArguments(smoothOwn, true, 15737);
+Require(smoothOwnArgs.Count(x => x.Contains("SoftMaxHeapSize")) == 1 && smoothOwnArgs.Contains("-XX:SoftMaxHeapSize=10g")
+    && smoothOwnArgs.Count(x => x.Contains("ZUncommitDelay")) == 1 && smoothOwnArgs.Contains("-XX:ZUncommitDelay=5"),
+    "The player's own soft limit and uncommit delay win, each once.");
+Require(!JvmPresets.BuildArguments(new GameSettings { JvmPreset = JvmPresets.LowEnd }, true, 15737).Any(x => x.Contains("SoftMaxHeapSize")), "G1 must not receive a ZGC option.");
 var relief = new GameSettings { JvmPreset = JvmPresets.LowEnd, MinRamMb = 1024, MaxRamMb = 4096, ExtraJvmArgs = "-Dkeep=1" };
 Require(!JvmPresets.BuildArguments(relief).Any(x => x.Contains("CodeCache")), "Without a code-cache crash no code-cache flag may be passed.");
 relief.CodeCacheRelief = true;

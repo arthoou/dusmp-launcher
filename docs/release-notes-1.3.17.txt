@@ -1,0 +1,12 @@
+DUSMP Launcher 1.3.17
+
+- Correção: fechar a janela principal com a janela de Mods (ou skin/logs) aberta deixava um processo sem janela e o launcher não abria mais. Agora as janelas extras fecham junto.
+- Prévia da skin no editor mais precisa: sem o contorno escuro ao redor do modelo e com menos pontinhos nas quinas.
+- Nova animação de carregamento, feita de partículas.
+- Janela principal um pouco maior (1280x800).
+- Mods e Mods opcionais agora abrem numa janela separada, igual à de skin, com busca, envio de .jar e interruptores.
+- Importação de shaders e resource packs.
+- Perfis de desempenho unificados, com os padrões testados para PCs mais fracos (Pre-SMP), preservando as configurações dos jogadores.
+- Seletor de modpack animado.
+- Atualização em segundo plano agora é opcional, e o launcher usa menos recursos do WebView2 quando está parado.
+- Versão para macOS (Intel e Apple Silicon).
