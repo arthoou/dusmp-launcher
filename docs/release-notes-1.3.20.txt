@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.20
+
+- Correção: no Windows, as janelas extras (Mods, Sua aparência, Logs) abriam totalmente pretas. Elas eram criadas com configurações de navegador diferentes das da janela principal, e o WebView2 recusa isso. Agora usam as mesmas.
+- Inclui tudo da 1.3.19 e da 1.3.18.

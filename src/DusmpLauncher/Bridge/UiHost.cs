@@ -201,6 +201,12 @@ public sealed class UiHost
                     // offers the WebView's own menu, with Inspect Element on it.
                     .SetContextMenuEnabled(false)
                     .SetDevToolsEnabled(IsDevToolsWanted())
+                    // These two must match the main window exactly. On Windows they become
+                    // WebView2 browser arguments, and every window of the process shares
+                    // one browser environment: a window created with different arguments
+                    // cannot create its WebView (error 0x8007139F) and stays solid black.
+                    .SetGrantBrowserPermissions(false)
+                    .SetMediaAutoplayEnabled(false)
                     .Center();
 
                 var iconPath = TryExtractWindowIcon();
