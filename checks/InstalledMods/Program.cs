@@ -127,6 +127,34 @@ try
     catch (OperationCanceledException) { cancelled = true; }
     Require(cancelled && !File.Exists(Path.Combine(mods, "third.jar")), "Cancelled imports must not add a mod.");
 
+    var profile = Path.GetDirectoryName(mods)!;
+    var resourcePack = Path.Combine(downloads, "textures.zip");
+    var shaderPack = Path.Combine(downloads, "shader pack.ZIP");
+    Jar(resourcePack, ("pack.mcmeta", Text("""{"pack":{"description":"Test resources","pack_format":34}}""")));
+    Jar(shaderPack, ("nested/shaders/composite.fsh", Text("test shader")));
+    await PackImporter.ImportAsync(profile, PackKind.ResourcePack, resourcePack);
+    Require(Hash(resourcePack).SequenceEqual(Hash(Path.Combine(profile, "resourcepacks", "textures.zip"))),
+        "Resource packs must be copied into the chosen profile without requiring Iris.");
+    await Reject("error.pack.exists", () => PackImporter.ImportAsync(profile, PackKind.ResourcePack, resourcePack));
+    await Reject("error.pack.invalid", () => PackImporter.ImportAsync(profile, PackKind.ResourcePack, shaderPack));
+
+    Jar(Path.Combine(mods, "shader-support.jar"),
+        ("META-INF/neoforge.mods.toml", Text("[[mods]]\nmodId = 'shader_support'\n[[dependencies.shader_support]]\nmodId = 'iris'")));
+    Jar(Path.Combine(mods, "disabled-iris.jar.disabled"), ("fabric.mod.json", Text("""{"id":"iris","version":"1.0"}""")));
+    await Reject("error.pack.irisRequired", () => PackImporter.ImportAsync(profile, PackKind.Shaders, shaderPack));
+    Require(!Directory.Exists(Path.Combine(profile, "shaderpacks")), "A disabled dependency must not authorize a shader import.");
+
+    var iris = Path.Combine(mods, "renamed-renderer.jar");
+    Jar(iris, ("META-INF/neoforge.mods.toml", Text("[[mods]]\nmodId = 'iris'\nversion = 'unknown-build'")));
+    await PackImporter.ImportAsync(profile, PackKind.Shaders, shaderPack);
+    Require(Hash(shaderPack).SequenceEqual(Hash(Path.Combine(profile, "shaderpacks", "shader pack.zip"))),
+        "Iris must be recognized by its mod ID regardless of version or JAR filename.");
+    await manager.SetEnabledAsync(Path.GetFileName(iris), false);
+    await Reject("error.pack.irisRequired", () => PackImporter.ImportAsync(profile, PackKind.Shaders, shaderPack));
+    await manager.SetEnabledAsync("disabled-iris.jar.disabled", true);
+    await Reject("error.pack.invalid", () => PackImporter.ImportAsync(profile, PackKind.Shaders, resourcePack));
+    await Reject("error.pack.exists", () => PackImporter.ImportAsync(profile, PackKind.Shaders, shaderPack));
+
     var link = Path.Combine(home, "linked mods");
     try
     {
@@ -137,7 +165,7 @@ try
     {
         // Creating symlinks requires an OS capability not present on every CI host.
     }
-    Console.WriteLine("PASS: local mod metadata/icons, enabled and disabled listing, byte-preserving toggles, safe JAR imports, collision preflight, invalid archive/path rejection and cancellation.");
+    Console.WriteLine("PASS: local mod metadata/icons, toggles, safe JAR and pack imports, Iris detection, collision checks and cancellation.");
 }
 finally
 {

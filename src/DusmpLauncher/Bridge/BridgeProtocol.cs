@@ -82,6 +82,7 @@ public static class BridgeProtocol
         public const string GetInstalledMods = "getInstalledMods";
         public const string SetInstalledModEnabled = "setInstalledModEnabled";
         public const string ImportMods = "importMods";
+        public const string ImportPack = "importPack";
         public const string OpenExternal = "openExternal";
         public const string RetryStartup = "retryStartup";
         public const string WindowMinimize = "windowMinimize";

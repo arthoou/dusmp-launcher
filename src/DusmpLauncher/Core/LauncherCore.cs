@@ -1872,6 +1872,23 @@ public sealed class LauncherCore : ILauncherCore
         finally { _installGate.Release(); }
     }
 
+    public async Task ImportPackAsync(PackKind kind, string file, string? selectedProfile, CancellationToken ct = default)
+    {
+        await _installGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var profile = CurrentGameDirectory();
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!string.Equals(profile, selectedProfile, comparison) || !Directory.Exists(profile)
+                || (_config.Current.PlayMode == "external" && string.IsNullOrWhiteSpace(_config.Current.ExternalInstancePath))
+                || !State.ReadyToPlay || State.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running
+                || _backgroundDownload is { IsCompleted: false })
+                throw new LauncherException("error.pack.unavailable");
+            await PackImporter.ImportAsync(profile, kind, file, ct).ConfigureAwait(false);
+        }
+        finally { _installGate.Release(); }
+    }
+
     private void RequireModChangesAvailable()
     {
         if (State.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running || !State.ReadyToPlay

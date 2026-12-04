@@ -325,6 +325,8 @@ body:has(.screen-main.is-active) .app-bg { display: none; }
   animation: home-rise .42s .06s cubic-bezier(.22, .68, .36, 1) both;
 }
 .optional-mods-home { width: 100%; margin-bottom: 8px; }
+.home-pack-imports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.home-pack-imports .btn { overflow-wrap: anywhere; }
 
 .play-row { display: flex; gap: 8px; }
 .play-row .btn-play { flex: 1; min-width: 0; }

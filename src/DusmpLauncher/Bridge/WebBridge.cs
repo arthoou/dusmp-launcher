@@ -24,6 +24,7 @@ public sealed class WebBridge
     private readonly Action _openSkinWindow;
     private readonly Action _openLogsWindow;
     private readonly Func<Task<string[]?>> _chooseMods;
+    private readonly Func<PackKind, Task<string?>> _choosePack;
 
     /// <summary>Cancels an in-flight device-code sign-in when the player backs out.</summary>
     private CancellationTokenSource? _signInCts;
@@ -41,7 +42,8 @@ public sealed class WebBridge
         Action? openSkinWindow = null,
         Action? openLogsWindow = null,
         Func<Task<string[]?>>? chooseMods = null,
-        Func<string, Task<string?>>? chooseExternalProfile = null)
+        Func<string, Task<string?>>? chooseExternalProfile = null,
+        Func<PackKind, Task<string?>>? choosePack = null)
     {
         _core = core;
         _languages = languages;
@@ -54,6 +56,7 @@ public sealed class WebBridge
         _openSkinWindow = openSkinWindow ?? (() => { });
         _openLogsWindow = openLogsWindow ?? (() => { });
         _chooseMods = chooseMods ?? (() => Task.FromResult<string[]?>(null));
+        _choosePack = choosePack ?? (_ => Task.FromResult<string?>(null));
 
         _core.StateChanged += OnStateChanged;
         _core.ProgressChanged += OnProgressChanged;
@@ -399,6 +402,21 @@ public sealed class WebBridge
                 return files is { Length: > 0 }
                     ? await _core.ImportModsAsync(files).ConfigureAwait(false)
                     : await _core.GetInstalledModsAsync().ConfigureAwait(false);
+            }
+
+            case BridgeProtocol.Commands.ImportPack:
+            {
+                var kind = RequireString(request, "kind") switch
+                {
+                    "shaders" => PackKind.Shaders,
+                    "resourcePack" => PackKind.ResourcePack,
+                    _ => throw new LauncherException("error.pack.invalid"),
+                };
+                var profile = _core.State.InstancePath;
+                var file = await _choosePack(kind).ConfigureAwait(false);
+                if (file is null) return false;
+                await _core.ImportPackAsync(kind, file, profile).ConfigureAwait(false);
+                return true;
             }
 
             case BridgeProtocol.Commands.OpenInstanceFolder:

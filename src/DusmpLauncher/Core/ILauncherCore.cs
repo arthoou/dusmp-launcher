@@ -113,6 +113,7 @@ public interface ILauncherCore
     Task<IReadOnlyList<InstalledMod>> GetInstalledModsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<InstalledMod>> SetInstalledModEnabledAsync(string fileName, bool enabled, CancellationToken ct = default);
     Task<IReadOnlyList<InstalledMod>> ImportModsAsync(IReadOnlyList<string> files, CancellationToken ct = default);
+    Task ImportPackAsync(PackKind kind, string file, string? selectedProfile, CancellationToken ct = default);
 
     /// <summary>Current game settings, for the settings screen.</summary>
     Configuration.GameSettings CurrentSettings { get; }

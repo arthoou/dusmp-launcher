@@ -17,6 +17,7 @@ public sealed class InstalledModManager
     private const string FallbackIcon = "app://launcher/assets/mod-generic.svg";
     private const int MetadataLimit = 256 * 1024;
     private const int IconLimit = 2 * 1024 * 1024;
+    private static readonly Regex TomlModBlock = new(@"(?m)^[ \t]*\[\[mods\]\][^\r\n]*\r?\n(?<body>[\s\S]*?)(?=^[ \t]*\[|\z)");
     private readonly string _modsDirectory;
 
     public InstalledModManager(string modsDirectory)
@@ -40,6 +41,41 @@ public sealed class InstalledModManager
         return mods.OrderBy(mod => mod.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(mod => mod.FileName, StringComparer.OrdinalIgnoreCase).ToArray();
     }, ct);
+
+    internal bool HasEnabledMod(string id, CancellationToken ct)
+    {
+        EnsureNoLinks(_modsDirectory);
+        if (!Directory.Exists(_modsDirectory)) return false;
+        foreach (var file in Directory.EnumerateFiles(_modsDirectory))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!file.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                using var archive = ZipFile.OpenRead(file);
+                var toml = FindEntry(archive, "META-INF/neoforge.mods.toml") ?? FindEntry(archive, "META-INF/mods.toml");
+                if (toml is not null)
+                {
+                    var text = Encoding.UTF8.GetString(ReadBounded(toml, MetadataLimit, ct));
+                    if (TomlModBlock.Matches(text).Any(block => TomlString(block.Groups["body"].Value, "modId") == id))
+                        return true;
+                }
+                var fabric = FindEntry(archive, "fabric.mod.json");
+                if (fabric is not null)
+                {
+                    using var document = JsonDocument.Parse(ReadBounded(fabric, MetadataLimit, ct));
+                    if (document.RootElement.ValueKind == JsonValueKind.Object && JsonString(document.RootElement, "id") == id)
+                        return true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                // One unreadable JAR cannot hide a valid installation in another file.
+            }
+        }
+        return false;
+    }
 
     public Task SetEnabledAsync(string fileName, bool enabled, CancellationToken ct = default)
     {

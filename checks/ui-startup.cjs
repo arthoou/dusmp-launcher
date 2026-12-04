@@ -412,6 +412,21 @@ const activeScreen = () => screens.find(s => s.classList.contains('is-active'))?
   await settle();
   assert(sent.some(x => x.command === 'openInstanceFolder'), 'The folder button must request the instances folder');
 
+  const respondBeforePackImport = respond;
+  respond = (command, payload) => command === 'importPack' ? payload.kind === 'shaders' : respondBeforePackImport(command, payload);
+  emit('screen', { screen: 'main', readyToPlay: true, gameState: 'idle' });
+  sent.length = 0;
+  elements.get('btn-import-shaders').fire('click');
+  await settle();
+  elements.get('btn-import-resource-pack').fire('click');
+  await settle();
+  assert.deepEqual(sent.filter(x => x.command === 'importPack').map(x => x.payload.kind), ['shaders', 'resourcePack']);
+  assert.equal(elements.get('toasts').children.at(-1).textContent, table['main.packImported']);
+  emit('screen', { screen: 'main', readyToPlay: true, gameState: 'running' });
+  assert.equal(elements.get('btn-import-shaders').disabled, true);
+  assert.equal(elements.get('btn-import-resource-pack').disabled, true);
+  respond = respondBeforePackImport;
+
   // The first run asks which launcher plays each edition, independently.
   const previousRespond = respond;
   respond = command => command === 'getEditions'

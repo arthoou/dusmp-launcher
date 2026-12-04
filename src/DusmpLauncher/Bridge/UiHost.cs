@@ -112,7 +112,14 @@ public sealed class UiHost
             openLogsWindow: () => OpenChildWindow("logs.html", "logs.title", 900, 560),
             chooseMods: () => _window!.ShowOpenFileAsync(
                 _languages.Translate("installedMods.upload"), GetDownloadsDirectory(),
-                multiSelect: true, new[] { ("Minecraft mods (.jar)", new[] { "*.jar" }) }));
+                multiSelect: true, new[] { ("Minecraft mods (.jar)", new[] { "*.jar" }) }),
+            choosePack: async kind =>
+            {
+                var title = _languages.Translate(kind == PackKind.Shaders ? "main.importShaders" : "main.importResourcePack");
+                var files = await _window!.ShowOpenFileAsync(title, GetDownloadsDirectory(),
+                    multiSelect: false, new[] { ("ZIP (.zip)", new[] { "*.zip" }) }).ConfigureAwait(false);
+                return files?.FirstOrDefault();
+            });
 
         _window.RegisterWebMessageReceivedHandler((_, message) => _bridge!.HandleMessage(message));
         _bridge.UiInitialized += () => UiInitialized?.Invoke();

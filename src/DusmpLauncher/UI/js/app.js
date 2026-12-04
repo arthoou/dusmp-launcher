@@ -9,7 +9,7 @@
   let authPromise = null, authCancelPromise = null, authGeneration = 0;
   let progressFrame = null, latestProgress = null, validationSequence = 0;
   let settingsJvmPreset = null, settingsMinRamMb = 512, wantsSettings = false;
-  let syncBusy = false;
+  let syncBusy = false, packImportBusy = false;
   let settingsTab = 'general', updatePoll = null, updateRefreshInFlight = false, savingBackgroundOptions = false;
   let installedMods = [], installedModSwitches = [], installedModsLoading = false, installedModsMutating = false;
   let installedModsReturn = 'main', installedModsError = '', installedModsRequest = 0;
@@ -24,7 +24,7 @@
     return new Promise((resolve, reject) => {
       const id = String(++nextId);
       // Sign-in and installation commands can remain open while the user works.
-      const timer = setTimeout(() => { if (pending.delete(id)) reject(Object.assign(Error(t('error.bridge.timeout')), { key: 'error.bridge.timeout' })); }, ['loginMicrosoft', 'startGame', 'repairInstallation', 'resetInstallation', 'selectEdition', 'importMods', 'syncNow', 'finishOnboarding'].includes(command) ? 960000 : 120000);
+      const timer = setTimeout(() => { if (pending.delete(id)) reject(Object.assign(Error(t('error.bridge.timeout')), { key: 'error.bridge.timeout' })); }, ['loginMicrosoft', 'startGame', 'repairInstallation', 'resetInstallation', 'selectEdition', 'importMods', 'importPack', 'syncNow', 'finishOnboarding'].includes(command) ? 960000 : 120000);
       pending.set(id, { resolve, reject, timer });
       window.external.sendMessage(JSON.stringify({ id, command, payload }));
     });
@@ -167,6 +167,7 @@
     $('btn-sync').disabled = syncBusy || running || !state.readyToPlay;
     $('btn-sync').title = t(syncBusy ? 'main.syncing' : 'main.sync');
     $('btn-optional-mods').disabled = running;
+    updatePackImportControls();
     const live = !external && (state.gameState === 'running' || state.gameState === 'launching');
     const play = $('btn-play');
     play.dataset.action = live ? 'stop' : 'play';
@@ -605,6 +606,18 @@
     } catch (e) { showError(e); }
     finally { installedModsMutating = false; renderInstalledMods(); }
   }
+  function updatePackImportControls() {
+    const disabled = packImportBusy || !installedModEditsAllowed();
+    $('btn-import-shaders').disabled = disabled;
+    $('btn-import-resource-pack').disabled = disabled;
+  }
+  async function importPack(kind) {
+    if (packImportBusy || !installedModEditsAllowed()) return;
+    packImportBusy = true;
+    updatePackImportControls();
+    try { if (await send('importPack', { kind })) toast(t('main.packImported')); }
+    finally { packImportBusy = false; updatePackImportControls(); }
+  }
   const MOD_ICON_FALLBACK = 'app://launcher/assets/mod-generic.svg';
   function renderMods(list = mods) {
     mods = list || []; $('mods-list').replaceChildren();
@@ -914,6 +927,8 @@
   bind('btn-cancel-device', () => cancelMicrosoftLogin());
   bind('mods-continue', async () => { if (editingSettings) return screen('settings'); await send('finishOnboarding'); await refreshState(); });
   bind('btn-optional-mods', () => { editingSettings = false; screen('onboarding-optional-mods'); });
+  bind('btn-import-shaders', () => importPack('shaders'));
+  bind('btn-import-resource-pack', () => importPack('resourcePack'));
   bind('btn-sync', async () => {
     if (syncBusy) return;
     syncBusy = true; renderState(state);
