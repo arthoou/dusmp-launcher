@@ -215,7 +215,7 @@ public sealed class UiHost
                 // Without its own handler the child cannot resolve app:// at all.
                 child.RegisterCustomSchemeHandler(EmbeddedAssets.Scheme, _assets.Resolve);
 
-                var childBridge = new WebBridge(
+                using var childBridge = new WebBridge(
                     _core,
                     _languages,
                     send: message => child.SendWebMessage(message),
@@ -235,7 +235,7 @@ public sealed class UiHost
                         multiSelect: true, new[] { ("Minecraft mods (.jar)", new[] { "*.jar" }) }));
 
                 child.RegisterWebMessageReceivedHandler((_, message) => childBridge.HandleMessage(message));
-                child.RegisterWindowClosingHandler((_, _) => { _childWindows.Remove(page); return false; });
+                child.RegisterWindowClosingHandler((_, _) => { childBridge.Dispose(); _childWindows.Remove(page); return false; });
 
                 _childWindows[page] = child;
                 // The tab travels as a message once the page is listening, not as a

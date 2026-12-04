@@ -225,6 +225,41 @@ try
     await core.SetJvmPresetAsync(JvmPresets.Smooth);
     Require(!config.Current.FirstLaunch && core.State.Screen == BridgeProtocol.Screens.Main,
         "An upgrade device choice must return to the home screen without restarting account onboarding.");
+
+    // A closed child window must no longer receive state events. Its native
+    // send can block after the window is destroyed, delaying the preset reply.
+    var childReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var closedSendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var releaseClosedSend = new ManualResetEventSlim(false);
+    var childClosed = false;
+    using var childBridge = new WebBridge(core, languages, message =>
+    {
+        if (childClosed)
+        {
+            closedSendStarted.TrySetResult();
+            releaseClosedSend.Wait(TimeSpan.FromSeconds(5));
+        }
+        else if (message.Contains("\"id\":\"child-ready\"")) childReady.TrySetResult();
+    }, () => { }, () => { });
+    childBridge.HandleMessage("""{"id":"child-ready","command":"ready","payload":{}}""");
+    await childReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    childBridge.Dispose();
+    childClosed = true;
+    var mainResponse = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var mainBridge = new WebBridge(core, languages, message =>
+    {
+        if (message.Contains("\"id\":\"switch\"")) mainResponse.TrySetResult(message);
+    }, () => { }, () => { });
+    mainBridge.HandleMessage("""{"id":"switch","command":"selectJvmPreset","payload":{"preset":"low-end"}}""");
+    try
+    {
+        var response = await mainResponse.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Require(response.Contains("\"ok\":true"), "The profile selection must return a successful UI response.");
+        Require(!closedSendStarted.Task.IsCompleted, "Closed child windows must not receive the profile change.");
+        Require((await new ConfigStore(paths).LoadAsync()).Game.JvmPreset == JvmPresets.LowEnd,
+            "The profile selection must finish and persist after a child window closes.");
+    }
+    finally { releaseClosedSend.Set(); }
 }
 finally { Environment.SetEnvironmentVariable("DUSMP_LAUNCHER_HOME", previousHome); }
 

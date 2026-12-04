@@ -11,7 +11,7 @@ namespace DusmpLauncher.Bridge;
 /// pushes state back out. Deliberately thin: it decides nothing, so no security
 /// or update logic can end up reachable from the page.
 /// </summary>
-public sealed class WebBridge
+public sealed class WebBridge : IDisposable
 {
     private readonly ILauncherCore _core;
     private readonly ILanguageManager _languages;
@@ -69,6 +69,14 @@ public sealed class WebBridge
     /// <summary>True once the page has told us it is listening.</summary>
     public bool UiReady { get; private set; }
     public event Action? UiInitialized;
+
+    public void Dispose()
+    {
+        UiReady = false;
+        _core.StateChanged -= OnStateChanged;
+        _core.ProgressChanged -= OnProgressChanged;
+        _core.NoticeRaised -= OnNotice;
+    }
 
     /// <summary>Entry point for Photino's WebMessageReceived.</summary>
     public void HandleMessage(string raw)
