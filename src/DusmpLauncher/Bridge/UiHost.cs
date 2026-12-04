@@ -108,7 +108,7 @@ public sealed class UiHost
                     new[] { ("PNG", new[] { "*.png" }) }).ConfigureAwait(false);
                 return files?.FirstOrDefault();
             },
-            openSkinWindow: () => OpenChildWindow("profile.html", "profile.title", 920, 620),
+            openSkinWindow: () => OpenChildWindow("profile.html", "profile.title", 1160, 780),
             openLogsWindow: () => OpenChildWindow("logs.html", "logs.title", 900, 560),
             openModsWindow: tab => OpenChildWindow("mods.html", "installedMods.title", 1000, 700, tab),
             chooseMods: () => _window!.ShowOpenFileAsync(

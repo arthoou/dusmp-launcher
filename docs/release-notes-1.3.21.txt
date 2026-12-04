@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.21
+
+- A janela do editor de skin abre maior (1160x780), com mais espaço pro modelo 3D e pros controles.
+- Inclui tudo da 1.3.20 (correção da tela preta nas janelas extras no Windows).
