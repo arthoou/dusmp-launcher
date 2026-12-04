@@ -1,0 +1,6 @@
+DUSMP Launcher 1.3.14
+
+- Perfis de desempenho unificados, com os padrões testados para PCs mais fracos (Pre-SMP), preservando as configurações dos jogadores.
+- Seletor de modpack animado.
+- Atualização em segundo plano agora é opcional, e o launcher usa menos recursos do WebView2 quando está parado.
+- Versão para macOS (Intel e Apple Silicon).

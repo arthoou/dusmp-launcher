@@ -16,7 +16,7 @@ function options(argv) {
   const result = {command: argv[0] || 'help', version: null, minimumVersion: '1.2.0', mandatory: false, skipBuild: false,
     siteRoot: path.resolve(ROOT, '../DUSMP site'), outputDir: null, keyFile: process.env.DUSMP_RELEASE_KEY_FILE || DEFAULT_KEY,
     notes: 'Atualizações de distribuição e instalação segura do DUSMP Launcher.'};
-  const values = {'--version': 'version', '--minimum-version': 'minimumVersion', '--site-root': 'siteRoot', '--output-dir': 'outputDir', '--key-file': 'keyFile', '--notes-file': 'notesFile', '--zip': 'zip', '--arch': 'arch'};
+  const values = {'--version': 'version', '--minimum-version': 'minimumVersion', '--site-root': 'siteRoot', '--output-dir': 'outputDir', '--key-file': 'keyFile', '--notes-file': 'notesFile', '--zip': 'zip', '--arch': 'arch', '--zip-arm64': 'zipArm64'};
   for (let i = 1; i < argv.length; i++) {
     const item = argv[i];
     if (item === '--mandatory') result.mandatory = true;
@@ -310,7 +310,7 @@ async function main(argv) {
     const {releaseMacos} = require('./macos.cjs');
     const lockDirectory = opts.command === 'publish-macos' ? directory : path.dirname(directory);
     requireThat(fs.existsSync(lockDirectory), 'The parent of the output directory must exist.');
-    const {artifact} = await locked(lockDirectory, () => releaseMacos({zip: path.resolve(opts.zip), version: opts.version, arch: opts.arch || 'x64',
+    const {artifact} = await locked(lockDirectory, () => releaseMacos({zip: path.resolve(opts.zip), version: opts.version, arch: opts.arch || 'x64', extra: opts.zipArm64 ? [{zip: opts.zipArm64, arch: 'arm64'}] : [],
       minimumVersion: opts.minimumVersion === '1.2.0' ? undefined : opts.minimumVersion, mandatory: opts.mandatory, notes: opts.notes, directory, privateKey: privateKey(opts.keyFile)}), '.macos.lock');
     console.log(`Signed macOS release ${opts.version} (${opts.arch || 'x64'}, ${(artifact.size / 1048576).toFixed(1)} MB) written to ${directory}. Copy stable-macos.json and the macos/ folder into data/launcher-releases/ on the server. Windows/Linux releases were not touched.`);
     return;

@@ -48,26 +48,36 @@ function currentMac(directory) {
 }
 
 // Writes <directory>/macos/<version>/macos-<arch>/<zip>, then stable-macos.json last.
-async function releaseMacos({zip, version, arch = 'x64', minimumVersion, mandatory, notes, directory, privateKey}) {
+async function releaseMacos({zip, version, arch = 'x64', extra = [], minimumVersion, mandatory, notes, directory, privateKey}) {
   contract.versionParts(version);
   requireThat(path.basename(zip) === `DUSMP-Launcher-${version}-macos-${arch}.zip`, `The archive must be named DUSMP-Launcher-${version}-macos-${arch}.zip.`);
   validateMacArchive(zip, version, arch);
+  for (const other of extra) {
+    requireThat(other.arch !== arch, 'Each macOS architecture can only be released once.');
+    requireThat(path.basename(other.zip) === `DUSMP-Launcher-${version}-macos-${other.arch}.zip`, `The archive must be named DUSMP-Launcher-${version}-macos-${other.arch}.zip.`);
+    validateMacArchive(other.zip, version, other.arch);
+  }
   assertNoSymlinks(directory);
   fs.mkdirSync(directory, {recursive: true});
   const current = currentMac(directory);
   requireThat(!current || compareVersions(version, current.version) > 0, 'The macOS release must increase the version. Replacements and downgrades are refused.');
-  const folder = path.join(directory, 'macos', version, `macos-${arch}`);
-  requireThat(!fs.existsSync(folder), 'This macOS version directory already exists. It cannot be overwritten.');
-  fs.mkdirSync(folder, {recursive: true});
-  const destination = path.join(folder, path.basename(zip));
-  fs.copyFileSync(zip, destination, fs.constants.COPYFILE_EXCL);
-  const artifact = {os: 'macos', arch, fileName: path.basename(zip), url: `https://dusmp.online/launcher/releases/macos/${version}/macos-${arch}/${path.basename(zip)}`, ...await describeFile(destination)};
+  const copy = async (file, kind) => {
+    const folder = path.join(directory, 'macos', version, `macos-${kind}`);
+    requireThat(!fs.existsSync(folder), 'This macOS version directory already exists. It cannot be overwritten.');
+    fs.mkdirSync(folder, {recursive: true});
+    const destination = path.join(folder, path.basename(file));
+    fs.copyFileSync(file, destination, fs.constants.COPYFILE_EXCL);
+    const item = {os: 'macos', arch: kind, fileName: path.basename(file), url: `https://dusmp.online/launcher/releases/macos/${version}/macos-${kind}/${path.basename(file)}`, ...await describeFile(destination)};
+    const copied = crypto.createHash('sha256').update(fs.readFileSync(destination)).digest('hex');
+    requireThat(copied === item.sha256 && fs.statSync(destination).size === item.size, 'The copied archive does not match its hash.');
+    return item;
+  };
+  const artifact = await copy(zip, arch);
+  const artifacts = [artifact];
+  for (const other of extra) artifacts.push(await copy(path.resolve(other.zip), other.arch));
   const payload = {schemaVersion: 1, channel: 'stable', version, minimumVersion: minimumVersion || version, mandatory: Boolean(mandatory),
-    publishedAt: new Date().toISOString(), notes, artifacts: [artifact]};
+    publishedAt: new Date().toISOString(), notes, artifacts};
   const envelope = signPayload(payload, privateKey);
-  // Re-read what was written before advertising it.
-  const copied = crypto.createHash('sha256').update(fs.readFileSync(destination)).digest('hex');
-  requireThat(copied === artifact.sha256 && fs.statSync(destination).size === artifact.size, 'The copied archive does not match its hash.');
   const temporary = path.join(directory, `.stable-macos.${process.pid}.tmp`);
   fs.writeFileSync(temporary, JSON.stringify(envelope, null, 2) + '\n', {flag: 'wx', mode: 0o644});
   fs.renameSync(temporary, path.join(directory, 'stable-macos.json'));
