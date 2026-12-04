@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.22
+
+- Janelas secundárias fechadas deixam de receber eventos do launcher, evitando atrasos ao trocar o perfil de desempenho.
+- Inclui as melhorias da 1.3.21, com a janela maior do editor de skin e as correções das janelas extras no Windows.
