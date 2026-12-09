@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using DusmpLauncher.Core;
 
 namespace DusmpLauncher.Configuration;
 
@@ -13,6 +14,34 @@ internal static class StandardConfigs
     private static readonly Lazy<string> LowDistantHorizons = new(BuildLowDistantHorizons);
 
     public static bool IsIslands(string? edition) => string.Equals(edition, "islands", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ApplyCompatibilityWarningDefault(string root, LauncherConfig config)
+    {
+        root = Path.GetFullPath(root);
+        var path = Path.Combine(root, DistantHorizons.Replace('/', Path.DirectorySeparatorChar));
+        ExternalLauncherManager.EnsureNoLinks(root, path);
+        if (!File.Exists(path)) return false;
+        var applied = config.PerformanceProfileApplied ??= new Dictionary<string, int>();
+        var key = root + "|distant-horizons-compatibility-warning-v1";
+        if (applied.ContainsKey(key)) return false;
+
+        var text = File.ReadAllText(path);
+        var section = Regex.Match(text, @"(?m)^\s*\[common\.logging\.warning\]\s*(?:\r?\n|$)(?<body>(?:(?!^\s*\[)[\s\S])*)");
+        if (!section.Success) return false;
+        var setting = Regex.Match(section.Groups["body"].Value, @"(?m)^(?<prefix>[ \t]*showModCompatibilityWarningsOnStartup[ \t]*=[ \t]*)(?<value>true|false)(?<suffix>[ \t]*(?:\#.*)?\r?)$");
+        if (!setting.Success) return false;
+        var value = setting.Groups["value"];
+        var position = section.Groups["body"].Index + value.Index;
+        var updated = text.Remove(position, value.Length).Insert(position, "false");
+        if (updated != text)
+        {
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".dusmp.tmp";
+            try { File.WriteAllText(temp, updated); File.Move(temp, path, overwrite: true); }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        applied[key] = 1;
+        return true;
+    }
 
     public static bool Owns(string? edition, string relative)
     {

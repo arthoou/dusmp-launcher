@@ -26,14 +26,15 @@ internal static class PerformanceProfile
 
     internal static bool Apply(string root, string? edition, LauncherConfig config, bool createBackup = true, bool compatibilityOnly = false)
     {
-        if (config.Game.JvmPreset != JvmPresets.LowEnd) return false;
+        var warningChanged = StandardConfigs.ApplyCompatibilityWarningDefault(root, config);
+        if (config.Game.JvmPreset != JvmPresets.LowEnd) return warningChanged;
         var preSmp = string.Equals(edition, "pre-dusmp", StringComparison.OrdinalIgnoreCase);
-        if (compatibilityOnly && !preSmp) return false;
+        if (compatibilityOnly && !preSmp) return warningChanged;
 
         root = Path.GetFullPath(root);
         var applied = config.PerformanceProfileApplied ??= new Dictionary<string, int>();
         var generation = config.PerformanceProfileGeneration;
-        bool changed = false;
+        bool changed = warningChanged;
 
         // Backups are kept outside the pack files and never overwritten.
         var backup = Path.Combine(root, ".dusmp-profile-backups", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff"));
