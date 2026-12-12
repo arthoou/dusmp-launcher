@@ -3,6 +3,7 @@ using DusmpLauncher.Background;
 using DusmpLauncher.Bridge;
 using DusmpLauncher.Configuration;
 using DusmpLauncher.Core;
+using DusmpLauncher.Diagnostics;
 using DusmpLauncher.Downloads;
 using DusmpLauncher.Localization;
 using DusmpLauncher.Installation;
@@ -23,6 +24,7 @@ public static class Program
     {
         // Photino's WebView must own the real main thread, so nothing here may
         // block: all launcher work is kicked off from the window-created callback.
+        var startupStage = "ResolvePaths";
         try
         {
             if (args.Length == 1 && args[0] == "--launcher-version")
@@ -30,19 +32,31 @@ public static class Program
                 Console.WriteLine(LauncherCore.LauncherVersion);
                 return 0;
             }
+            AppDomain.CurrentDomain.UnhandledException += (_, failure) =>
+            {
+                if (failure.ExceptionObject is Exception ex)
+                    LauncherDiagnostics.Fatal("process", "UnhandledException", ex);
+            };
+
             if (args.Length == 2 && args[0] == "--apply-launcher-update")
+            {
+                startupStage = "ApplyLauncherUpdate";
                 return UpdateTransaction.ApplyAsync(args[1]).GetAwaiter().GetResult();
+            }
 
             // Windows GUI applications have no console handle to configure.
             if (!OperatingSystem.IsWindows())
                 Console.OutputEncoding = new System.Text.UTF8Encoding(false);
             var paths = LauncherPaths.Resolve();
+            LauncherDiagnostics.Initialize(paths.Root);
+            startupStage = "PrepareDirectories";
             paths.EnsureCreated();
 
             var updateRoot = Path.Combine(paths.Root, "updates");
             Directory.CreateDirectory(updateRoot);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(updateRoot, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             LauncherUpdateService.EnsureNoLinks(updateRoot);
+            startupStage = "RecoverLauncherUpdate";
             var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot identify the launcher executable.");
             if (UpdateTransaction.RecoverAsync(executable, updateRoot).GetAwaiter().GetResult()) return 0;
             // The macOS helper starts the new app with this and waits for the answer.
@@ -51,11 +65,16 @@ public static class Program
             if (OperatingSystem.IsMacOS()) MacBundleUpdate.CleanupStaging(updateRoot, LauncherCore.LauncherVersion);
 
             if (args.Contains("--background", StringComparer.Ordinal))
+            {
+                startupStage = "StartBackgroundAgent";
+                LauncherDiagnostics.StartUpload();
                 return BackgroundAgent.Run(paths, updateRoot, executable,
                     args.Length == 4 && args[0] == "--confirm-launcher-update" ? args[1] : null,
                     args.Length == 4 && args[0] == "--confirm-launcher-update" ? args[2] : null,
                     macConfirm);
+            }
 
+            startupStage = "AcquireWindow";
             // A window is already open: bring it forward instead of starting another.
             var opensSettings = args.Contains("--open-settings", StringComparer.Ordinal);
             if (LocalChannel.Send(LocalChannel.WindowName(paths), opensSettings ? "settings" : "focus", 500) is not null) return 0;
@@ -66,6 +85,8 @@ public static class Program
                 Console.Error.WriteLine("DUSMP Launcher is already running.");
                 return 2;
             }
+            LauncherDiagnostics.StartUpload();
+            startupStage = "InitializeServices";
             using var lifetime = new CancellationTokenSource();
 
             using var http = CreateHttpClient();
@@ -131,6 +152,8 @@ public static class Program
                 ensureShortcuts: () => LauncherShortcuts.EnsureWindows(executable));
 
             var host = new UiHost(core, languages);
+            var webViewReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.UiInitialized += () => webViewReady.TrySetResult();
             if (updates is not null) updates.ExitRequested += host.Close;
 
             var background = updates is null ? null : new BackgroundIntegration(paths, updateRoot, executable);
@@ -166,7 +189,7 @@ public static class Program
                         _ = Task.Run(async () =>
                         {
                             try { await MacBundleUpdate.ConfirmAsync(macConfirm, updateRoot, LauncherCore.LauncherVersion).ConfigureAwait(false); }
-                            catch (Exception ex) { Console.Error.WriteLine($"Update confirmation failed: {ex.Message}"); }
+                            catch (Exception ex) { LauncherDiagnostics.Record("update", "ConfirmMacUpdate", ex); }
                         });
                 };
             if (args.Length == 3 && args[0] == "--confirm-launcher-update")
@@ -176,13 +199,14 @@ public static class Program
                         _ = Task.Run(async () =>
                         {
                             try { await UpdateTransaction.ConfirmAsync(args[1], args[2]).ConfigureAwait(false); }
-                            catch (Exception ex) { Console.Error.WriteLine($"Update confirmation failed: {ex.Message}"); host.Close(); }
+                            catch (Exception ex) { LauncherDiagnostics.Record("update", "ConfirmLauncherUpdate", ex); host.Close(); }
                         });
                 };
             uiThread.Bind(action => host.UiThread.Invoke(action));
-
-            host.Run(bridge =>
+            startupStage = "OpenWebView";
+            host.Run(windowBridge =>
             {
+                _ = WatchWebViewAsync(webViewReady.Task, lifetime.Token);
                 // Fire and forget by design: StartAsync reports its own failures
                 // into the state machine, which the UI renders as the error screen.
                 _ = Task.Run(async () =>
@@ -190,13 +214,16 @@ public static class Program
                     try
                     {
                         await core.StartAsync(lifetime.Token).ConfigureAwait(false);
-                        await core.RunPeriodicUpdateChecksAsync(lifetime.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
                     catch (Exception ex)
                     {
-                        bridge.Log($"startup crashed: {ex}");
+                        LauncherDiagnostics.Record("startup", "RunLauncher", ex, "fatal");
+                        return;
                     }
+                    try { await core.RunPeriodicUpdateChecksAsync(lifetime.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+                    catch (Exception ex) { LauncherDiagnostics.Record("update", "PeriodicUpdateCheck", ex); }
                 });
             });
             lifetime.Cancel();
@@ -206,10 +233,16 @@ public static class Program
         }
         catch (Exception ex)
         {
-            // The window never came up, so there is nowhere to render this but stderr.
-            Console.Error.WriteLine($"DusmpLauncher failed to start: {ex}");
+            LauncherDiagnostics.Fatal("startup", startupStage, ex);
             return 1;
         }
+    }
+
+    private static async Task WatchWebViewAsync(Task ready, CancellationToken ct)
+    {
+        try { await ready.WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (TimeoutException ex) { LauncherDiagnostics.Record("startup", "WebViewHandshake", ex, code: "error.bridge.timeout"); }
     }
 
     /// <summary>

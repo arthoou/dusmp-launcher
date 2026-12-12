@@ -87,6 +87,7 @@ public sealed record LauncherState
     /// <summary>Set only when startup failed outright; the UI shows the error screen.</summary>
     public string? FatalErrorKey { get; init; }
     public string? FatalErrorDetail { get; init; }
+    public string? FatalErrorReportId { get; init; }
     public bool LauncherUpdatePending { get; init; }
 
     /// <summary>Message key when the last run died of a recognised memory failure.</summary>

@@ -53,12 +53,15 @@ public static class ApiErrorKeys
 /// </summary>
 public sealed class ApiException : Exception
 {
-    public ApiException(string errorKey, string detail)
-        : base($"{errorKey} ({detail})")
+    public ApiException(string errorKey, string detail, int? httpStatus = null, Exception? inner = null)
+        : base($"{errorKey} ({detail})", inner)
     {
         ErrorKey = errorKey;
         Detail = detail;
+        HttpStatus = httpStatus;
     }
+
+    public int? HttpStatus { get; }
 
     /// <summary>Translation key for the message shown to the player.</summary>
     public string ErrorKey { get; }
@@ -307,7 +310,7 @@ public sealed class ApiClient : IApiClient
         using var response = await SendWithRetryAsync(HttpMethod.Get, uri, null, ct).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
-            throw new ApiException(notFoundKey, Describe(HttpMethod.Get, uri, "HTTP 404"));
+            throw new ApiException(notFoundKey, Describe(HttpMethod.Get, uri, "HTTP 404"), 404);
 
         EnsureSuccess(HttpMethod.Get, uri, response);
         return await ReadJsonAsync<T>(HttpMethod.Get, uri, response, ct).ConfigureAwait(false);
@@ -343,6 +346,7 @@ public sealed class ApiClient : IApiClient
         // failure rather than whichever kind happened to occur first.
         var failureKey = ApiErrorKeys.Unreachable;
         var failureDetail = "no attempt completed";
+        Exception? failureCause = null;
 
         for (var attempt = 0; attempt <= MaxRetries; attempt++)
         {
@@ -376,8 +380,9 @@ public sealed class ApiClient : IApiClient
 
                 return response;
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
             {
+                failureCause = ex;
                 // The linked token fired, not the caller's: this is our timeout.
                 failureKey = ApiErrorKeys.Timeout;
                 failureDetail = string.Format(
@@ -387,13 +392,14 @@ public sealed class ApiClient : IApiClient
             {
                 failureKey = ApiErrorKeys.Unreachable;
                 failureDetail = ex.Message;
+                failureCause = ex;
             }
 
             if (attempt < MaxRetries)
                 await Task.Delay(RetryDelay, ct).ConfigureAwait(false);
         }
 
-        throw new ApiException(failureKey, Describe(method, uri, failureDetail));
+        throw new ApiException(failureKey, Describe(method, uri, failureDetail), inner: failureCause);
     }
 
     /// <summary>
@@ -412,7 +418,7 @@ public sealed class ApiClient : IApiClient
 
         throw new ApiException(
             ApiErrorKeys.HttpStatus,
-            Describe(method, uri, FormattableString.Invariant($"HTTP {(int)response.StatusCode}")));
+            Describe(method, uri, FormattableString.Invariant($"HTTP {(int)response.StatusCode}")), (int)response.StatusCode);
     }
 
     private static async Task<T> ReadJsonAsync<T>(
@@ -429,20 +435,20 @@ public sealed class ApiClient : IApiClient
         }
         catch (JsonException ex)
         {
-            throw new ApiException(ApiErrorKeys.BadResponse, Describe(method, uri, ex.Message));
+            throw new ApiException(ApiErrorKeys.BadResponse, Describe(method, uri, ex.Message), inner: ex);
         }
         catch (NotSupportedException ex)
         {
             // Wrong Content-Type, e.g. a proxy's HTML error page with a 200.
-            throw new ApiException(ApiErrorKeys.BadResponse, Describe(method, uri, ex.Message));
+            throw new ApiException(ApiErrorKeys.BadResponse, Describe(method, uri, ex.Message), inner: ex);
         }
         catch (HttpRequestException ex)
         {
-            throw new ApiException(ApiErrorKeys.Unreachable, Describe(method, uri, ex.Message));
+            throw new ApiException(ApiErrorKeys.Unreachable, Describe(method, uri, ex.Message), inner: ex);
         }
         catch (IOException ex)
         {
-            throw new ApiException(ApiErrorKeys.Unreachable, Describe(method, uri, ex.Message));
+            throw new ApiException(ApiErrorKeys.Unreachable, Describe(method, uri, ex.Message), inner: ex);
         }
     }
 

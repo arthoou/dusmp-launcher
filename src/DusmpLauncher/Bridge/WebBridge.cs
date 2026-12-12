@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DusmpLauncher.Configuration;
 using DusmpLauncher.Core;
+using DusmpLauncher.Diagnostics;
 using DusmpLauncher.Localization;
 using DusmpLauncher.Models;
 
@@ -29,6 +30,7 @@ public sealed class WebBridge : IDisposable
 
     /// <summary>Cancels an in-flight device-code sign-in when the player backs out.</summary>
     private CancellationTokenSource? _signInCts;
+    private int _startupFailureReported;
     private readonly object _signInLock = new();
     private readonly SemaphoreSlim _signInGate = new(1, 1);
 
@@ -115,7 +117,8 @@ public sealed class WebBridge : IDisposable
             }
             catch (Exception ex)
             {
-                Log($"bridge: {request.Command} failed: {ex}");
+                if (request.Command != BridgeProtocol.Commands.StartGame)
+                    LauncherDiagnostics.Record("bridge", request.Command, ex);
                 Respond(BridgeResponse.Failure(request.Id, "error.unknown", ex.Message));
             }
         });
@@ -129,6 +132,11 @@ public sealed class WebBridge : IDisposable
                 UiReady = true;
                 UiInitialized?.Invoke();
                 return BuildBootstrap();
+
+            case BridgeProtocol.Commands.ReportStartupFailure:
+                if (Interlocked.Exchange(ref _startupFailureReported, 1) == 0)
+                    LauncherDiagnostics.Record("startup", "InitializeInterface", "error.bridge.startup");
+                return null;
 
             case BridgeProtocol.Commands.GetState:
                 return _core.State;

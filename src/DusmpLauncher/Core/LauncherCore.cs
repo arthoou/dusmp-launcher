@@ -2,6 +2,7 @@ using System.Diagnostics;
 using DusmpLauncher.Authentication;
 using DusmpLauncher.Bridge;
 using DusmpLauncher.Configuration;
+using DusmpLauncher.Diagnostics;
 using DusmpLauncher.Downloads;
 using DusmpLauncher.Localization;
 using DusmpLauncher.Models;
@@ -288,34 +289,31 @@ public sealed class LauncherCore : ILauncherCore
         {
             await StopBackgroundWorkAsync().ConfigureAwait(false);
             _preparedVersionId = null;
-            Mutate(s => s with { ReadyToPlay = false, FatalErrorKey = null, FatalErrorDetail = null,
+            Mutate(s => s with { ReadyToPlay = false, FatalErrorKey = null, FatalErrorDetail = null, FatalErrorReportId = null,
                 Screen = BridgeProtocol.Screens.Loading });
             await RunStartupAsync(ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Shutting down; nothing to report.
         }
         catch (LauncherUpdateException ex)
         {
-            Console.Error.WriteLine($"launcher update failed: {ex.ErrorKey}");
-            Fail(ex.ErrorKey, null);
-        }
-        catch (LauncherException ex)
-        {
-            Fail(ex.ErrorKey, ex.Detail);
+            var reportId = LauncherDiagnostics.Record("update", State.Progress.Stage.ToString(), ex, "fatal");
+            Fail(ex.ErrorKey, null, reportId);
         }
         catch (Exception ex)
         {
             var error = LauncherErrors.Describe(ex);
-            Fail(error.ErrorKey, error.Detail);
+            var reportId = LauncherDiagnostics.Record("startup", State.Progress.Stage.ToString(), ex, "fatal", error.ErrorKey);
+            Fail(error.ErrorKey, error.Detail, reportId);
         }
         finally { _installGate.Release(); }
     }
 
     public Task RetryAsync(CancellationToken ct = default)
     {
-        Mutate(s => s with { FatalErrorKey = null, FatalErrorDetail = null });
+        Mutate(s => s with { FatalErrorKey = null, FatalErrorDetail = null, FatalErrorReportId = null });
         return StartAsync(ct);
     }
 
@@ -333,6 +331,7 @@ public sealed class LauncherCore : ILauncherCore
         Stage(LauncherStage.Starting);
         _paths.EnsureCreated();
         var config = await _config.LoadAsync(ct).ConfigureAwait(false);
+        if (_config.LastRecoveryKey is { } recovery) LauncherDiagnostics.Record("startup", "LoadConfiguration", recovery);
         UseEdition(config.Edition);
         // Use English until the player explicitly selects a language, regardless of the OS locale.
         await _languages.SetLanguageAsync(config.Language ?? LanguageCatalog.DefaultTag, ct)
@@ -372,7 +371,7 @@ public sealed class LauncherCore : ILauncherCore
             {
                 // A Mac app can sit where it cannot change itself (Downloads, a read-only disk). That must
                 // not lock the player out of a launcher that works; the reason is shown and play goes on.
-                Console.Error.WriteLine($"launcher update skipped: {ex.ErrorKey}");
+                LauncherDiagnostics.Record("update", "CheckAtStartup", ex);
                 Notify(_languages.Translate(ex.ErrorKey));
             }
             _launcherUpdateBlocked = false;
@@ -395,12 +394,12 @@ public sealed class LauncherCore : ILauncherCore
 
         if (online)
         {
-            status = await TryApi(() => _api.GetStatusAsync(ct)).ConfigureAwait(false);
+            status = await TryApi(ApiEndpoints.Status, () => _api.GetStatusAsync(ct)).ConfigureAwait(false);
             if (status is not null)
                 Mutate(s => s with { Status = status });
 
             Stage(LauncherStage.CheckingLauncherVersion);
-            launcherInfo = await TryApi(() => _api.GetLauncherVersionAsync(ct)).ConfigureAwait(false);
+            launcherInfo = await TryApi(ApiEndpoints.LauncherVersion, () => _api.GetLauncherVersionAsync(ct)).ConfigureAwait(false);
             // Adopt the sign-in application id the API serves, so registering a
             // new Azure app does not require shipping a new launcher build.
             Authentication.AuthConstants.UseApiClientId(launcherInfo?.MicrosoftClientId);
@@ -410,9 +409,9 @@ public sealed class LauncherCore : ILauncherCore
 
             Stage(LauncherStage.CheckingModpackVersion);
             // As edicoes decidem o que baixar, entao sao lidas antes de tudo.
-            var editions = await TryApi(() => _api.GetEditionsAsync(ct)).ConfigureAwait(false);
+            var editions = await TryApi(ApiEndpoints.ModpackEditions, () => _api.GetEditionsAsync(ct)).ConfigureAwait(false);
             if (editions is not null) _editions = editions;
-            latest = await TryApi(() => _api.GetModpackLatestAsync(_config.Current.Edition, ct)).ConfigureAwait(false);
+            latest = await TryApi(ApiEndpoints.ModpackLatest, () => _api.GetModpackLatestAsync(_config.Current.Edition, ct)).ConfigureAwait(false);
             if (latest is not null)
                 Mutate(s => s with { LatestVersion = latest.Version });
         }
@@ -451,16 +450,13 @@ public sealed class LauncherCore : ILauncherCore
         UseEdition(_config.Current.Edition);
 
         // 5b. The manifest: remote when we can reach it, cached otherwise.
+        Stage(LauncherStage.CheckingModpackVersion);
         _manifest = null;
         ApiException? manifestError = null;
         if (online)
         {
             try { _manifest = await _api.GetModpackManifestAsync(latest?.Version, ct).ConfigureAwait(false); }
-            catch (ApiException ex)
-            {
-                manifestError = ex;
-                Console.Error.WriteLine($"api call failed: {ex.Message}");
-            }
+            catch (ApiException ex) { manifestError = ex; }
         }
 
         if (_manifest is not null)
@@ -478,7 +474,7 @@ public sealed class LauncherCore : ILauncherCore
             {
                 throw new LauncherException(
                     ApiErrorKeys.ManifestMissing,
-                    manifestError.Detail ?? "The API has no published modpack version.");
+                    manifestError.Detail ?? "The API has no published modpack version.", manifestError);
             }
 
             _manifest = await _manifests.LoadCachedAsync(ct).ConfigureAwait(false);
@@ -486,8 +482,9 @@ public sealed class LauncherCore : ILauncherCore
             {
                 throw new LauncherException(
                     manifestError?.ErrorKey ?? (online ? "error.api.unreachable" : "error.network.offline"),
-                    manifestError?.Detail ?? $"No manifest available (api={_api.BaseUrl}, online={online}).");
+                    manifestError?.Detail ?? $"No manifest available (api={_api.BaseUrl}, online={online}).", manifestError);
             }
+            if (manifestError is not null) LauncherDiagnostics.Record("api", ApiEndpoints.ModpackManifest, manifestError);
         }
 
         Mutate(s => s with { LatestVersion = s.LatestVersion ?? _manifest!.Version, MinecraftVersion = _manifest!.Minecraft });
@@ -495,7 +492,7 @@ public sealed class LauncherCore : ILauncherCore
         // 6. Optional mods, merged with what the player chose last time.
         if (online)
         {
-            var remote = await TryApi(() => _api.GetOptionalModsAsync(_manifest!.Version, ct))
+            var remote = await TryApi(ApiEndpoints.OptionalMods, () => _api.GetOptionalModsAsync(_manifest!.Version, ct))
                 .ConfigureAwait(false);
             if (remote is not null)
                 _remoteOptionalMods = remote;
@@ -540,7 +537,7 @@ public sealed class LauncherCore : ILauncherCore
 
         if (online)
         {
-            var news = await TryApi(() => _api.GetNewsAsync(_languages.CurrentTag, ct)).ConfigureAwait(false);
+            var news = await TryApi(ApiEndpoints.News, () => _api.GetNewsAsync(_languages.CurrentTag, ct)).ConfigureAwait(false);
             if (news is not null)
             {
                 Mutate(s => s with { News = news });
@@ -661,7 +658,8 @@ public sealed class LauncherCore : ILauncherCore
                     if (!result.Cancelled)
                     {
                         var first = result.Failed[0];
-                        Fail(first.ErrorKey, $"{first.Job.RelativePath}: {first.Detail}");
+                        var reportId = LauncherDiagnostics.Record("installation", State.Progress.Stage.ToString(), first.ErrorKey);
+                        Fail(first.ErrorKey, $"{first.Job.RelativePath}: {first.Detail}", reportId);
                     }
                     return result;
                 }
@@ -694,7 +692,8 @@ public sealed class LauncherCore : ILauncherCore
             catch (Exception ex)
             {
                 var error = LauncherErrors.Describe(ex);
-                Fail(error.ErrorKey, error.Detail);
+                var reportId = LauncherDiagnostics.Record("installation", State.Progress.Stage.ToString(), ex, code: error.ErrorKey);
+                Fail(error.ErrorKey, error.Detail, reportId);
                 return new DownloadResult(Array.Empty<DownloadJob>(),
                     new[] { new DownloadFailure(new DownloadJob("installation", _paths.Instance, 0, "", Array.Empty<string>()),
                         error.ErrorKey, error.Detail ?? error.ErrorKey) }, false);
@@ -744,7 +743,7 @@ public sealed class LauncherCore : ILauncherCore
 
     private async Task ChooseRegionAsync(string? country, CancellationToken ct)
     {
-        var regions = await TryApi(() => _api.GetRegionsAsync(ct)).ConfigureAwait(false);
+        var regions = await TryApi(ApiEndpoints.Regions, () => _api.GetRegionsAsync(ct)).ConfigureAwait(false);
         if (regions is null || regions.Count == 0)
             return;
 
@@ -875,7 +874,7 @@ public sealed class LauncherCore : ILauncherCore
         }
 
         // Re-score regions with the new country, but never stall the UI on it.
-        _ = Task.Run(() => TryApi(async () => { await ChooseRegionAsync(code, CancellationToken.None).ConfigureAwait(false); return new object(); }));
+        _ = Task.Run(() => TryApi("ChooseRegion", async () => { await ChooseRegionAsync(code, CancellationToken.None).ConfigureAwait(false); return new object(); }));
     }
 
     public async Task<PlayerProfile> SignInMicrosoftAsync(
@@ -1111,8 +1110,10 @@ public sealed class LauncherCore : ILauncherCore
         {
             Mutate(s => s with { GameState = GameRunState.Idle });
         }
-        catch
+        catch (Exception ex)
         {
+            if (ex is not OperationCanceledException && State.FatalErrorKey is null)
+                LauncherDiagnostics.Record("game", State.GameState.ToString(), ex);
             Mutate(s => s with { GameState = GameRunState.Idle });
             throw;
         }
@@ -1751,7 +1752,7 @@ public sealed class LauncherCore : ILauncherCore
     {
         if (_editions.Count == 0)
         {
-            var fetched = await TryApi(() => _api.GetEditionsAsync(ct)).ConfigureAwait(false);
+            var fetched = await TryApi(ApiEndpoints.ModpackEditions, () => _api.GetEditionsAsync(ct)).ConfigureAwait(false);
             if (fetched is not null) _editions = fetched;
         }
 
@@ -1994,7 +1995,7 @@ public sealed class LauncherCore : ILauncherCore
 
     private async Task RefreshServerStatusAsync(CancellationToken ct)
     {
-        var servers = await TryApi(() => _api.GetServersAsync(ct)).ConfigureAwait(false);
+        var servers = await TryApi(ApiEndpoints.Servers, () => _api.GetServersAsync(ct)).ConfigureAwait(false);
         if (servers is null || servers.Count == 0)
             return;
 
@@ -2064,6 +2065,10 @@ public sealed class LauncherCore : ILauncherCore
     private void OnGameDiagnosed(GameExitInfo info)
     {
         _crashEvidence = info.Evidence;
+        if (Volatile.Read(ref _stopRequested) == 0 &&
+            (info.Crashed || info.Evidence.Any(file => !string.Equals(file, info.LogFilePath, StringComparison.Ordinal))))
+            LauncherDiagnostics.Record("game", "ProcessExit", "error.game.crashed",
+                exitCode: info.ExitCode, diagnosis: info.DiagnosisKey);
         Mutate(s => s with { CrashDiagnosisKey = info.DiagnosisKey });
         if (info.DiagnosisKey != CrashDiagnosis.CodeCache || _config.Current.Game.CodeCacheRelief) return;
         _config.Current.Game.CodeCacheRelief = true;
@@ -2096,12 +2101,12 @@ public sealed class LauncherCore : ILauncherCore
     // The caller holds _installGate and has joined any previous download.
     private async Task<bool> RefreshManifestAsync(CancellationToken ct, ModpackLatestInfo? latest = null)
     {
-        latest ??= await TryApi(() => _api.GetModpackLatestAsync(_config.Current.Edition, ct)).ConfigureAwait(false);
+        latest ??= await TryApi(ApiEndpoints.ModpackLatest, () => _api.GetModpackLatestAsync(_config.Current.Edition, ct)).ConfigureAwait(false);
         if (latest is null || string.IsNullOrWhiteSpace(latest.Version)) return false;
         Mutate(s => s with { LatestVersion = latest.Version });
         if (_manifest is not null && string.Equals(_manifest.Version, latest.Version, StringComparison.Ordinal))
         {
-            var currentOptional = await TryApi(() => _api.GetOptionalModsAsync(_manifest.Version, ct)).ConfigureAwait(false);
+            var currentOptional = await TryApi(ApiEndpoints.OptionalMods, () => _api.GetOptionalModsAsync(_manifest.Version, ct)).ConfigureAwait(false);
             if (currentOptional is not null) { _remoteOptionalMods = currentOptional; RefreshOptionalModState(); PromptForNewOptionalMods(); }
             return currentOptional is not null && HasUnseenOptionalMods();
         }
@@ -2114,7 +2119,7 @@ public sealed class LauncherCore : ILauncherCore
             throw new LauncherException("error.manifest.invalid", "Manifest version does not match the latest version.");
         if (!string.IsNullOrWhiteSpace(_config.Current.Edition) && !string.IsNullOrWhiteSpace(manifest.Edition) && !string.Equals(manifest.Edition, _config.Current.Edition, StringComparison.OrdinalIgnoreCase))
             throw new LauncherException("error.manifest.invalid", "Manifest belongs to a different edition.");
-        var optional = await TryApi(() => _api.GetOptionalModsAsync(manifest.Version, ct)).ConfigureAwait(false);
+        var optional = await TryApi(ApiEndpoints.OptionalMods, () => _api.GetOptionalModsAsync(manifest.Version, ct)).ConfigureAwait(false);
         await _manifests.SaveCacheAsync(manifest, ct).ConfigureAwait(false);
         _manifest = manifest;
         _preparedVersionId = null;
@@ -2157,7 +2162,7 @@ public sealed class LauncherCore : ILauncherCore
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"post-game update check failed: {ex.Message}");
+            LauncherDiagnostics.Record("update", "AfterGameExit", ex);
         }
         finally { completion.TrySetResult(refreshed); }
     }
@@ -2207,13 +2212,14 @@ public sealed class LauncherCore : ILauncherCore
         ProgressChanged?.Invoke(progress);
     }
 
-    private void Fail(string errorKey, string? detail)
+    private void Fail(string errorKey, string? detail, string? reportId)
     {
         Mutate(s => s with
         {
             Screen = BridgeProtocol.Screens.Error,
             FatalErrorKey = errorKey,
             FatalErrorDetail = detail,
+            FatalErrorReportId = reportId,
             ReadyToPlay = false,
             Progress = s.Progress with
             {
@@ -2245,7 +2251,7 @@ public sealed class LauncherCore : ILauncherCore
     /// Runs an API call that the launcher can live without. A failure here degrades
     /// a feature; it must not abort startup, which is why the result is nullable.
     /// </summary>
-    private static async Task<T?> TryApi<T>(Func<Task<T>> call) where T : class
+    private static async Task<T?> TryApi<T>(string operation, Func<Task<T>> call) where T : class
     {
         try
         {
@@ -2257,7 +2263,7 @@ public sealed class LauncherCore : ILauncherCore
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"api call failed: {ex.Message}");
+            LauncherDiagnostics.Record("api", operation, ex);
             return null;
         }
     }

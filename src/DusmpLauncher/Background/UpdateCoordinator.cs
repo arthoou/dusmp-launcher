@@ -1,5 +1,6 @@
 using DusmpLauncher.Models;
 using DusmpLauncher.Core;
+using DusmpLauncher.Diagnostics;
 using DusmpLauncher.Network;
 using DusmpLauncher.Updates;
 
@@ -100,7 +101,7 @@ public sealed class UpdateCoordinator
             {
                 firstError = UpdateErrors.Classify(ex);
                 var key = firstError;
-                Console.Error.WriteLine($"launcher update failed ({key}): {ex.GetType().Name}: {ex.Message}");
+                LauncherDiagnostics.Record("update", "CheckLauncher", ex, code: key);
                 _status.Change(s => s with { Launcher = s.Launcher with { State = UpdatePhase.Error, ErrorKey = key } });
             }
         }
@@ -114,12 +115,16 @@ public sealed class UpdateCoordinator
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"modpack update failed: {ex}");
             report = new UpdateReport();
             report.Failures.Add(ex);
         }
 
-        firstError ??= report.Failures.Select(UpdateErrors.Classify).FirstOrDefault();
+        foreach (var failure in report.Failures)
+        {
+            var key = UpdateErrors.Classify(failure);
+            LauncherDiagnostics.Record("update", "VerifyModpack", failure, code: key);
+            firstError ??= key;
+        }
         var outcome = firstError is not null ? UpdateOutcome.Failed
             : report.Deferred ? UpdateOutcome.Deferred
             : report.Changed ? UpdateOutcome.Updated

@@ -120,7 +120,7 @@
     if (uiScreen === 'onboarding-optional-mods')
       $('mods-back').hidden = !editingSettings && !state.firstLaunch && state.screen === 'onboarding-optional-mods';
     text('error-message', state.fatalErrorKey ? (table[state.fatalErrorKey] ? t(state.fatalErrorKey) : t('error.unknown')) : '');
-    text('error-detail', state.fatalErrorDetail || '');
+    text('error-detail', [state.fatalErrorDetail, state.fatalErrorReportId && `ID: ${state.fatalErrorReportId}`].filter(Boolean).join('\n'));
     if (state.launcherUpdatePending && state.screen === 'main') screen('main');
     else if (state.screen === 'error' || (!editingSettings && (oldScreen !== state.screen || uiScreen === 'loading'))) screen(state.screen || 'loading');
     // In external mode DUSMP holds no account at all — the host launcher does —
@@ -1078,5 +1078,9 @@
     try { const m = JSON.parse(raw); if (m.kind === 'event') event(m.event, m.payload); else if (m.kind === 'response') { const p = pending.get(String(m.id)); if (p) { pending.delete(String(m.id)); clearTimeout(p.timer); m.ok ? p.resolve(m.result) : p.reject(Object.assign(Error(m.errorDetail || m.errorKey), { key: m.errorKey })); } } }
     catch (e) { console.error(e); }
   });
-  document.addEventListener('DOMContentLoaded', () => setup().catch(showError));
+  document.addEventListener('DOMContentLoaded', () => setup().catch(error => {
+    try { window.external.sendMessage(JSON.stringify({ id: 'startup-error', command: 'reportStartupFailure' })); }
+    catch { /* The native host records a missing WebView handshake. */ }
+    showError(error);
+  }));
 })();

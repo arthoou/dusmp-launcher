@@ -10,6 +10,7 @@ public static class ApiEndpoints
     public const string DefaultBaseUrl = "https://api.dusmp.online";
 
     public const string LauncherVersion = "launcher/version";
+    public const string LauncherDiagnostics = "launcher/diagnostics";
     public const string ModpackEditions = "modpack/editions";
     public const string ModpackLatest = "modpack/latest";
     public const string ModpackManifest = "modpack/manifest";

@@ -52,6 +52,7 @@ fica dentro da instância e é reutilizado nas próximas aberturas.
 |---|---|
 | `DUSMP_API_MODE=fixtures` | usa os manifests embutidos em vez da API |
 | `DUSMP_API_BASE` | aponta para outra API (staging) |
+| `DUSMP_DIAGNOSTICS_UPLOAD=0` | guarda diagnósticos localmente sem enviar para a API |
 | `DUSMP_LAUNCHER_HOME` | muda a pasta de dados (padrão: `~/.local/share/DusmpLauncher`) |
 | `DUSMP_UI_DIR` | serve a UI de uma pasta em disco, para editar HTML/CSS sem rebuildar |
 | `DUSMP_DEVTOOLS=1` | liga o DevTools do WebView |
@@ -69,6 +70,21 @@ Para mexer no visual sem recompilar:
 ```bash
 DUSMP_UI_DIR="$PWD/src/DusmpLauncher/UI" DUSMP_API_MODE=fixtures ~/.dotnet/dotnet run --project src/DusmpLauncher
 ```
+
+## Diagnósticos
+
+Falhas de inicialização, API, instalação, atualização e execução do Minecraft
+geram relatórios em `diagnostics/` dentro da pasta de dados do launcher.
+Cada arquivo tem o mesmo ID exibido no terminal e no painel. O launcher guarda
+até 100 relatórios por pasta por 14 dias. A extensão `.pending` indica que a
+API ainda não confirmou o recebimento e o launcher tentará enviar novamente.
+Uma rejeição definitiva é marcada com a extensão `.rejected`.
+
+O envio automático inclui o código, a etapa, a versão, a plataforma, os tipos
+das exceções, os métodos do launcher envolvidos e códigos de HTTP ou de saída
+quando disponíveis. Mensagens livres de exceções, arquivos de log do jogo,
+caminhos pessoais, argumentos de execução e dados de conta ficam fora do
+relatório. O modo `fixtures` também mantém os diagnósticos locais.
 
 ## Publicar
 

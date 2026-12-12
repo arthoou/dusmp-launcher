@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using DusmpLauncher.Configuration;
 using DusmpLauncher.Core;
+using DusmpLauncher.Diagnostics;
 using DusmpLauncher.Localization;
 using DusmpLauncher.Network;
 using DusmpLauncher.Updates;
@@ -57,7 +58,7 @@ public sealed class BackgroundAgent
 
         var startup = new ConfigStore(paths);
         try { startup.LoadAsync(CancellationToken.None).GetAwaiter().GetResult(); }
-        catch (Exception ex) { Console.Error.WriteLine($"settings not read for the background agent: {ex.Message}"); }
+        catch (Exception ex) { LauncherDiagnostics.Record("startup", "LoadAgentConfiguration", ex); }
         var enabled = startup.Current.KeepInBackground;
         if (!enabled && confirmPlan is null && macConfirm is null) return 0;
 
@@ -262,7 +263,7 @@ public sealed class BackgroundAgent
         catch (OperationCanceledException) when (_stop.IsCancellationRequested || _yielded) { return UpdateOutcome.Cancelled; }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"update run failed: {ex}");
+            LauncherDiagnostics.Record("update", "RunAgentUpdate", ex);
             _status.Change(s => s with { Phase = UpdatePhase.Error, ErrorKey = UpdateErrors.Classify(ex), Percent = null });
             RefreshTray();
             return UpdateOutcome.Failed;

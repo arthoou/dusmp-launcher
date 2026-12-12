@@ -1,0 +1,6 @@
+DUSMP Launcher 1.3.23
+
+- Identifica a etapa e a causa de falhas de inicialização, instalação, atualização e execução do Minecraft.
+- Guarda relatórios de diagnóstico localmente e tenta reenviar as ocorrências quando o serviço retorna.
+- Exibe o ID do relatório nos detalhes de erros de inicialização e instalação para consulta no painel.
+- Desativa o aviso de compatibilidade do Distant Horizons na configuração padrão.

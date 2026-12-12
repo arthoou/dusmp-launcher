@@ -22,6 +22,7 @@ public static class BridgeProtocol
     public static class Commands
     {
         public const string Ready = "ready";
+        public const string ReportStartupFailure = "reportStartupFailure";
         public const string GetState = "getState";
         public const string GetLanguages = "getLanguages";
         public const string SelectLanguage = "selectLanguage";
