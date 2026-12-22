@@ -93,7 +93,7 @@ public sealed class DownloadManager : IDownloadManager
                             }
                         }
                         catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-                        catch (Exception ex) { failures.Add(new(job, "error.download.failed", ex.Message)); }
+                        catch (Exception ex) { failures.Add(new(job, "error.download.failed", ex.Message, ex)); }
                         // Wake paused workers when the queue is empty, even after the last file failed.
                         if (Volatile.Read(ref next) >= jobs.Count - 1) Interlocked.Exchange(ref limit, cap);
                     }
@@ -130,6 +130,7 @@ public sealed class DownloadManager : IDownloadManager
             File.Delete(part);
         await File.WriteAllTextAsync(identityFile, job.ExpectedSha256, ct).ConfigureAwait(false);
         string? lastError = null;
+        Exception? lastException = null;
         foreach (var url in job.Urls.Distinct(StringComparer.Ordinal))
         for (var attempt = 0; attempt < 3; attempt++)
         {
@@ -216,16 +217,22 @@ public sealed class DownloadManager : IDownloadManager
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
             {
                 lastError = ex.Message;
+                lastException = ex;
                 backOff();
                 if (ex is InvalidDataException)
                 {
                     if (File.Exists(part)) File.Delete(part);
                     progress(0, 0);
                 }
-                if (attempt < 2) await Task.Delay(TimeSpan.FromMilliseconds(350 * (1 << attempt)), ct).ConfigureAwait(false);
+                // A server that answers 5xx (Cloudflare's 52x while the origin restarts) needs longer
+                // than a dropped packet does before the same request can work.
+                var serverSide = ex is HttpRequestException { StatusCode: { } status } && (int)status >= 500;
+                if (attempt < 2) await Task.Delay(serverSide ? TimeSpan.FromSeconds(2 + 3 * attempt) : TimeSpan.FromMilliseconds(350 * (1 << attempt)), ct).ConfigureAwait(false);
             }
         }
-        throw new IOException(lastError ?? "No usable download URL was present in the manifest.");
+        // The last real failure rides along, so the diagnostic report says whether it was an HTTP
+        // status, a timeout or a bad hash instead of an anonymous "download failed".
+        throw new IOException(lastError ?? "No usable download URL was present in the manifest.", lastException);
     }
 
     private static async Task<bool> MatchesAsync(string path, DownloadJob job, CancellationToken ct)

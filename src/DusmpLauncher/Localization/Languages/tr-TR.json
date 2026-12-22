@@ -386,5 +386,17 @@
   "playtime.hours": "{h} sa",
   "playtime.hoursMinutes": "{h} sa {m} dk",
   "playtime.minutes": "{m} dk",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "DUSMP sunucusu şu anda kapalı. Başlatıcı yeniden deneyecek; modpack zaten yüklüyse oynamaya devam edebilirsin.",
+  "error.api.httpStatus": "DUSMP API'si beklenmeyen bir yanıt verdi. Birazdan tekrar dene.",
+  "error.external.profileMismatch": "Seçilen profil DUSMP'nin gerektirdiği Minecraft ve NeoForge sürümlerini kullanmıyor. Uyumlu bir profil seç.",
+  "error.download.failed": "Bazı modpack dosyaları indirilemedi. Bağlantını kontrol edip tekrar dene.",
+  "error.install.loaderFailed": "NeoForge kurulamadı. Tekrar dene; sorun sürerse Ayarlar'daki Onar'ı kullan.",
+  "error.install.minecraftFailed": "Minecraft kurulamadı. Bağlantını kontrol edip tekrar dene.",
+  "error.install.disk": "Oyun dosyaları yazılamadı. Diskte boş yer olduğunu kontrol edip tekrar dene.",
+  "error.install.permission": "Başlatıcının oyun klasörüne yazma izni yok. Antivirüsünü ve klasör izinlerini kontrol et.",
+  "error.config.saveFailed": "Ayarların kaydedilemedi. Başlatıcı klasörünün salt okunur olmadığını kontrol edip tekrar dene.",
+  "error.network.request": "İstek tamamlanamadı. Bağlantını kontrol edip tekrar dene.",
+  "error.version.notFound": "Bu Minecraft sürümü bulunamadı. Bağlantını kontrol edip tekrar dene.",
+  "error.game.crashed": "Minecraft beklenmedik şekilde kapandı. Ne olduğunu görmek için çökme kayıtlarını aç."
 }

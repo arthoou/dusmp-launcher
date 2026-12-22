@@ -108,7 +108,7 @@ public sealed class JavaProvisioner
                     return installed;
                 throw new InvalidDataException($"The installed {declared.Component} runtime does not provide Java {required}.");
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 throw new GameLaunchException("error.install.minecraftFailed",

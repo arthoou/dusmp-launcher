@@ -1,0 +1,11 @@
+DUSMP Launcher 1.3.24
+
+- Correção: quando o servidor da Mojang demorava a responder, a instalação e a verificação do modpack paravam com erro; agora o launcher segue com a lista de versões salva.
+- Correção: no Windows, o CurseForge e o Modrinth App não eram encontrados e o Jogar falhava com "não foi possível abrir o launcher".
+- Correção: perfis do CurseForge davam erro na verificação quando o CurseForge estava gravando o arquivo do perfil.
+- Correção: o envio de skin falhava quando a Mojang recusava o primeiro método de envio.
+- Correção: uma instalação do NeoForge interrompida no meio agora é refeita sozinha na próxima tentativa.
+- Correção: escolher o perfil do dispositivo não falha mais com "acesso negado" quando o antivírus segura o arquivo de configuração.
+- O aviso de atualização dentro do jogo não impede mais o jogo de abrir quando a pasta de mods está protegida.
+- Mensagens claras quando o servidor do DUSMP está fora do ar e para falhas de download, instalação e permissão, nos 16 idiomas.
+- Os relatórios de crash agora informam o mod ou o driver suspeito, e a mesma falha de rede não é reenviada várias vezes seguidas.

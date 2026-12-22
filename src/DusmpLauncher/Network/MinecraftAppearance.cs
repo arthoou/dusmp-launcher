@@ -88,22 +88,26 @@ public sealed class MinecraftAppearance
         if (!IsPng(bytes))
             throw new LauncherException("error.skin.notPng", Path.GetFileName(filePath));
 
-        using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(Normalise(variant)), "variant");
-        var file = new ByteArrayContent(bytes);
-        file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-        form.Add(file, "file", Path.GetFileName(filePath));
+        // A request disposes its content, so the form cannot be sent twice: the fallback below used
+        // to resend the first attempt's form and failed with ObjectDisposedException every time
+        // the first verb was refused. Each attempt gets its own form.
+        MultipartFormDataContent Form()
+        {
+            var form = new MultipartFormDataContent();
+            form.Add(new StringContent(Normalise(variant)), "variant");
+            var file = new ByteArrayContent(bytes);
+            file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(file, "file", Path.GetFileName(filePath));
+            return form;
+        }
 
-        // Sources disagree on the verb — the wiki documents POST, working
-        // launchers use PUT — and the endpoint answers 401 to every method
-        // before it routes, so it cannot be settled without a real token. Try
-        // PUT first because that is what a launcher known to work uses, and fall
-        // back on the documented POST if the server says the method is wrong.
-        var response = await SendSkinAsync(HttpMethod.Put, form, accessToken, ct).ConfigureAwait(false);
+        // Sources disagree on the verb — the wiki documents POST, some launchers use PUT. Players'
+        // reports show PUT being refused, so the documented POST goes first and PUT is the fallback.
+        var response = await SendSkinAsync(HttpMethod.Post, Form(), accessToken, ct).ConfigureAwait(false);
         if (response.StatusCode == System.Net.HttpStatusCode.MethodNotAllowed)
         {
             response.Dispose();
-            response = await SendSkinAsync(HttpMethod.Post, form, accessToken, ct).ConfigureAwait(false);
+            response = await SendSkinAsync(HttpMethod.Put, Form(), accessToken, ct).ConfigureAwait(false);
         }
 
         using (response)

@@ -386,5 +386,17 @@
   "playtime.hours": "{h}時間",
   "playtime.hoursMinutes": "{h}時間{m}分",
   "playtime.minutes": "{m}分",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "DUSMPサーバーは現在停止しています。ランチャーが再試行します。モッドパックが入っていればそのまま遊べます。",
+  "error.api.httpStatus": "DUSMP APIが予期しない応答を返しました。少し待ってからもう一度お試しください。",
+  "error.external.profileMismatch": "選択したプロファイルはDUSMPに必要なMinecraftとNeoForgeのバージョンではありません。対応するプロファイルを選んでください。",
+  "error.download.failed": "モッドパックの一部のファイルをダウンロードできませんでした。接続を確認してもう一度お試しください。",
+  "error.install.loaderFailed": "NeoForgeをインストールできませんでした。もう一度お試しください。続く場合は設定の「修復」を使ってください。",
+  "error.install.minecraftFailed": "Minecraftをインストールできませんでした。接続を確認してもう一度お試しください。",
+  "error.install.disk": "ゲームファイルを書き込めませんでした。ディスクの空き容量を確認してもう一度お試しください。",
+  "error.install.permission": "ランチャーにゲームフォルダーへの書き込み権限がありません。ウイルス対策ソフトとフォルダーの権限を確認してください。",
+  "error.config.saveFailed": "設定を保存できませんでした。ランチャーのフォルダーが読み取り専用になっていないか確認してもう一度お試しください。",
+  "error.network.request": "リクエストが完了しませんでした。接続を確認してもう一度お試しください。",
+  "error.version.notFound": "このMinecraftのバージョンが見つかりませんでした。接続を確認してもう一度お試しください。",
+  "error.game.crashed": "Minecraftが予期せず終了しました。クラッシュログを開いて原因を確認してください。"
 }

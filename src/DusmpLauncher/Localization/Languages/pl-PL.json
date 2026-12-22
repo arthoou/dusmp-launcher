@@ -386,5 +386,17 @@
   "playtime.hours": "{h} godz.",
   "playtime.hoursMinutes": "{h} godz. {m} min",
   "playtime.minutes": "{m} min",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "Serwer DUSMP jest teraz niedostępny. Launcher spróbuje ponownie; jeśli masz już modpack, nadal możesz grać.",
+  "error.api.httpStatus": "API DUSMP zwróciło nieoczekiwaną odpowiedź. Spróbuj ponownie za chwilę.",
+  "error.external.profileMismatch": "Wybrany profil nie używa wersji Minecrafta i NeoForge, których potrzebuje DUSMP. Wybierz zgodny profil.",
+  "error.download.failed": "Nie udało się pobrać części plików modpacka. Sprawdź połączenie i spróbuj ponownie.",
+  "error.install.loaderFailed": "Nie udało się zainstalować NeoForge. Spróbuj ponownie; jeśli dalej nie działa, użyj Napraw w Ustawieniach.",
+  "error.install.minecraftFailed": "Nie udało się zainstalować Minecrafta. Sprawdź połączenie i spróbuj ponownie.",
+  "error.install.disk": "Nie udało się zapisać plików gry. Sprawdź, czy na dysku jest wolne miejsce, i spróbuj ponownie.",
+  "error.install.permission": "Launcher nie ma uprawnień do zapisu w folderze gry. Sprawdź antywirusa i uprawnienia folderu.",
+  "error.config.saveFailed": "Nie udało się zapisać ustawień. Sprawdź, czy folder launchera nie jest tylko do odczytu, i spróbuj ponownie.",
+  "error.network.request": "Żądanie się nie powiodło. Sprawdź połączenie i spróbuj ponownie.",
+  "error.version.notFound": "Nie znaleziono tej wersji Minecrafta. Sprawdź połączenie i spróbuj ponownie.",
+  "error.game.crashed": "Minecraft nieoczekiwanie się zamknął. Otwórz logi awarii, aby zobaczyć, co się stało."
 }

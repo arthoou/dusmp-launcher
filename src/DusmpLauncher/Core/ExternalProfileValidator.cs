@@ -16,11 +16,13 @@ internal static class ExternalProfileValidator
         {
             var metadata = Path.Combine(full, "minecraftinstance.json");
             if (!File.Exists(metadata)) throw new LauncherException("error.external.profileMismatch", "Select a CurseForge profile folder containing minecraftinstance.json.");
-            using var doc = JsonDocument.Parse(File.ReadAllText(metadata));
+            using var doc = ReadCurseForgeInstance(metadata);
             var root = doc.RootElement;
-            game = root.GetProperty("gameVersion").GetString();
-            var modLoader = root.GetProperty("baseModLoader");
-            var name = modLoader.GetProperty("name").GetString();
+            game = root.TryGetProperty("gameVersion", out var gameVersion) && gameVersion.ValueKind == JsonValueKind.String
+                ? gameVersion.GetString() : null;
+            var name = root.TryGetProperty("baseModLoader", out var modLoader) && modLoader.ValueKind == JsonValueKind.Object
+                && modLoader.TryGetProperty("name", out var loaderName) && loaderName.ValueKind == JsonValueKind.String
+                ? loaderName.GetString() : null;
             if (name?.StartsWith("neoforge-", StringComparison.OrdinalIgnoreCase) == true)
             { loader = "neoforge"; version = name[9..]; }
         }
@@ -44,5 +46,33 @@ internal static class ExternalProfileValidator
             !string.Equals(game, manifest.Minecraft, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(version, manifest.LoaderVersion, StringComparison.OrdinalIgnoreCase))
             throw new LauncherException("error.external.profileMismatch", $"Expected Minecraft {manifest.Minecraft} and NeoForge {manifest.LoaderVersion}; selected profile has Minecraft {game ?? "unknown"} and {loader ?? "unknown"} {version ?? "unknown"}.");
+    }
+
+    /// <summary>
+    /// The CurseForge app rewrites minecraftinstance.json while it runs (on launch, on every
+    /// mod change), so the launcher can catch it half written or locked. That read used to throw
+    /// a raw JSON error on every background check; now it waits for the file to settle, accepts
+    /// the comments and trailing commas some versions leave, and reports a clear error if the
+    /// file really is damaged.
+    /// </summary>
+    private static JsonDocument ReadCurseForgeInstance(string metadata)
+    {
+        var options = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+        Exception? last = null;
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(250 * attempt);
+            try
+            {
+                using var stream = new FileStream(metadata, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
+                var text = reader.ReadToEnd();
+                if (string.IsNullOrWhiteSpace(text)) { last = new InvalidDataException("minecraftinstance.json is empty."); continue; }
+                return JsonDocument.Parse(text, options);
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { last = ex; }
+        }
+        throw new LauncherException("error.external.profileUnreadable",
+            "CurseForge's minecraftinstance.json could not be read. Close CurseForge, or repair the profile in it, and try again.", last);
     }
 }

@@ -386,5 +386,17 @@
   "playtime.hours": "{h} u",
   "playtime.hoursMinutes": "{h} u {m} min",
   "playtime.minutes": "{m} min",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "De DUSMP-server is nu niet bereikbaar. De launcher probeert het opnieuw; als je het modpack al hebt, kun je gewoon spelen.",
+  "error.api.httpStatus": "De DUSMP-API gaf een onverwacht antwoord. Probeer het zo opnieuw.",
+  "error.external.profileMismatch": "Het gekozen profiel gebruikt niet de Minecraft- en NeoForge-versies die DUSMP nodig heeft. Kies een passend profiel.",
+  "error.download.failed": "Sommige modpack-bestanden konden niet worden gedownload. Controleer je verbinding en probeer het opnieuw.",
+  "error.install.loaderFailed": "NeoForge kon niet worden geïnstalleerd. Probeer het opnieuw; blijft het mislukken, gebruik dan Repareren in Instellingen.",
+  "error.install.minecraftFailed": "Minecraft kon niet worden geïnstalleerd. Controleer je verbinding en probeer het opnieuw.",
+  "error.install.disk": "De spelbestanden konden niet worden opgeslagen. Controleer of er vrije schijfruimte is en probeer het opnieuw.",
+  "error.install.permission": "De launcher mag niet schrijven in de spelmap. Controleer je antivirus en de maprechten.",
+  "error.config.saveFailed": "Je instellingen konden niet worden opgeslagen. Controleer of de launchermap niet alleen-lezen is en probeer het opnieuw.",
+  "error.network.request": "Het verzoek is niet gelukt. Controleer je verbinding en probeer het opnieuw.",
+  "error.version.notFound": "Deze Minecraft-versie is niet gevonden. Controleer je verbinding en probeer het opnieuw.",
+  "error.game.crashed": "Minecraft is onverwacht afgesloten. Open de crashlogs om te zien wat er gebeurde."
 }

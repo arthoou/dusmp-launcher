@@ -21,7 +21,7 @@ public sealed record DownloadStats(
     string? CurrentFile);
 
 /// <summary>Why a job could not be completed, after every mirror was tried.</summary>
-public sealed record DownloadFailure(DownloadJob Job, string ErrorKey, string Detail);
+public sealed record DownloadFailure(DownloadJob Job, string ErrorKey, string Detail, Exception? Error = null);
 
 public sealed record DownloadResult(
     IReadOnlyList<DownloadJob> Completed,

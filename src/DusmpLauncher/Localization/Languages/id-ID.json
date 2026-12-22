@@ -386,5 +386,17 @@
   "playtime.hours": "{h} jam",
   "playtime.hoursMinutes": "{h} jam {m} mnt",
   "playtime.minutes": "{m} mnt",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "Server DUSMP sedang tidak aktif. Launcher akan mencoba lagi; kalau modpack sudah terpasang, kamu tetap bisa bermain.",
+  "error.api.httpStatus": "API DUSMP memberi jawaban yang tidak terduga. Coba lagi sebentar lagi.",
+  "error.external.profileMismatch": "Profil yang dipilih tidak memakai versi Minecraft dan NeoForge yang dibutuhkan DUSMP. Pilih profil yang cocok.",
+  "error.download.failed": "Beberapa file modpack gagal diunduh. Periksa koneksimu lalu coba lagi.",
+  "error.install.loaderFailed": "NeoForge gagal dipasang. Coba lagi; jika masih gagal, gunakan Perbaiki di Pengaturan.",
+  "error.install.minecraftFailed": "Minecraft gagal dipasang. Periksa koneksimu lalu coba lagi.",
+  "error.install.disk": "File game tidak bisa ditulis. Pastikan ruang disk masih cukup lalu coba lagi.",
+  "error.install.permission": "Launcher tidak punya izin menulis ke folder game. Periksa antivirus dan izin folder.",
+  "error.config.saveFailed": "Pengaturanmu tidak bisa disimpan. Pastikan folder launcher tidak hanya-baca lalu coba lagi.",
+  "error.network.request": "Permintaan tidak berhasil. Periksa koneksimu lalu coba lagi.",
+  "error.version.notFound": "Versi Minecraft ini tidak ditemukan. Periksa koneksimu lalu coba lagi.",
+  "error.game.crashed": "Minecraft tertutup secara tiba-tiba. Buka log crash untuk melihat apa yang terjadi."
 }

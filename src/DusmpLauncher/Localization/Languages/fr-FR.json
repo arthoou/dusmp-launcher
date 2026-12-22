@@ -386,5 +386,17 @@
   "playtime.hours": "{h} h",
   "playtime.hoursMinutes": "{h} h {m} min",
   "playtime.minutes": "{m} min",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "Le serveur DUSMP est indisponible pour le moment. Le launcher réessaiera ; si tu as déjà le modpack, tu peux quand même jouer.",
+  "error.api.httpStatus": "L'API DUSMP a renvoyé une réponse inattendue. Réessaie dans un instant.",
+  "error.external.profileMismatch": "Le profil choisi n'utilise pas les versions de Minecraft et NeoForge requises par DUSMP. Choisis un profil compatible.",
+  "error.download.failed": "Certains fichiers du modpack n'ont pas pu être téléchargés. Vérifie ta connexion et réessaie.",
+  "error.install.loaderFailed": "NeoForge n'a pas pu être installé. Réessaie ; si ça continue, utilise Réparer dans les Paramètres.",
+  "error.install.minecraftFailed": "Minecraft n'a pas pu être installé. Vérifie ta connexion et réessaie.",
+  "error.install.disk": "Les fichiers du jeu n'ont pas pu être écrits. Vérifie qu'il reste de la place sur le disque et réessaie.",
+  "error.install.permission": "Le launcher n'a pas le droit d'écrire dans le dossier du jeu. Vérifie ton antivirus et les autorisations du dossier.",
+  "error.config.saveFailed": "Tes paramètres n'ont pas pu être enregistrés. Vérifie que le dossier du launcher n'est pas en lecture seule et réessaie.",
+  "error.network.request": "La requête n'a pas abouti. Vérifie ta connexion et réessaie.",
+  "error.version.notFound": "Cette version de Minecraft est introuvable. Vérifie ta connexion et réessaie.",
+  "error.game.crashed": "Minecraft s'est fermé de façon inattendue. Ouvre les journaux de plantage pour voir ce qui s'est passé."
 }

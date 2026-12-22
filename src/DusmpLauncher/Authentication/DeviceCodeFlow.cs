@@ -195,7 +195,9 @@ public sealed class DeviceCodeFlow
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            throw new LauncherException("error.auth.failed", $"token refresh failed: {ex.Message}", ex);
+            // A timeout or a dropped connection is the network, not the account: say so, so the
+            // player retries instead of thinking they must sign in again.
+            throw new LauncherException("error.auth.connection", $"token refresh failed: {ex.Message}", ex);
         }
 
         if (TryReadError(outcome, out var error, out _))

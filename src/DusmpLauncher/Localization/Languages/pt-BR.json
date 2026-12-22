@@ -386,5 +386,17 @@
   "playtime.hours": "{h} h",
   "playtime.hoursMinutes": "{h} h {m} min",
   "playtime.minutes": "{m} min",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "O servidor do DUSMP está fora do ar agora. O launcher vai tentar de novo; se você já tem o modpack, ainda dá para jogar.",
+  "error.api.httpStatus": "A API do DUSMP deu uma resposta inesperada. Tente de novo em instantes.",
+  "error.external.profileMismatch": "O perfil escolhido não usa as versões do Minecraft e do NeoForge que o DUSMP precisa. Escolha um perfil compatível.",
+  "error.download.failed": "Alguns arquivos do modpack não puderam ser baixados. Verifique sua conexão e tente de novo.",
+  "error.install.loaderFailed": "Não foi possível instalar o NeoForge. Tente de novo; se continuar, use Reparar nas Configurações.",
+  "error.install.minecraftFailed": "Não foi possível instalar o Minecraft. Verifique sua conexão e tente de novo.",
+  "error.install.disk": "Não foi possível gravar os arquivos do jogo. Verifique se há espaço livre no disco e tente de novo.",
+  "error.install.permission": "O launcher não tem permissão para gravar na pasta do jogo. Verifique o antivírus e as permissões da pasta.",
+  "error.config.saveFailed": "Não foi possível salvar suas configurações. Verifique se a pasta do launcher não está somente leitura e tente de novo.",
+  "error.network.request": "A requisição não foi concluída. Verifique sua conexão e tente de novo.",
+  "error.version.notFound": "Esta versão do Minecraft não foi encontrada. Verifique sua conexão e tente de novo.",
+  "error.game.crashed": "O Minecraft fechou inesperadamente. Abra os registros de crash para ver o que aconteceu."
 }

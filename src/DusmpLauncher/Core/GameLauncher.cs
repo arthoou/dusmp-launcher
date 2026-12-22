@@ -57,6 +57,8 @@ public sealed record GameExitInfo(
 {
     /// <summary>Message key for a recognised memory failure, or null.</summary>
     public string? DiagnosisKey { get; init; }
+    /// <summary>The suspected mod id or crashing native library, for the diagnostic report only.</summary>
+    public string? Culprit { get; init; }
     public IReadOnlyList<string> Evidence { get; init; } = Array.Empty<string>();
 }
 
@@ -309,7 +311,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
                 .InstallAsync(versionId, aggregator.FileProgress, aggregator.ByteProgress, ct)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
@@ -558,18 +560,46 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
             // "Cannot find version name" even though its installer jar is still
             // published and downloadable.
             var pinned = new NeoForgeVersion(minecraftVersion, loaderVersion);
-            return await installer.Install(pinned, options).ConfigureAwait(false);
+            try
+            {
+                return await installer.Install(pinned, options).ConfigureAwait(false);
+            }
+            catch (Exception first) when (first is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // An install cut short (closed launcher, antivirus, dropped connection) leaves a
+                // version folder that looks installed but is missing the files the installer's
+                // processors produce, and every later attempt fails the same way
+                // (InvalidOperationException / FileNotFoundException in the reports). Start that
+                // version over once before giving up.
+                Console.Error.WriteLine($"neoforge install failed, retrying from scratch: {first.Message}");
+                DeletePartialLoader(minecraftVersion, loaderVersion);
+                return await installer.Install(pinned, options).ConfigureAwait(false);
+            }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
             throw new GameLaunchException(
-                "error.install.loaderFailed",
+                ex is IOException or UnauthorizedAccessException ? "error.install.disk" : "error.install.loaderFailed",
                 $"neoforge {minecraftVersion}/{loaderVersion ?? "latest"}: {ex.Message}",
                 ex);
+        }
+    }
+
+    /// <summary>Removes a half-built NeoForge version so the next install starts clean. Best effort.</summary>
+    private void DeletePartialLoader(string minecraftVersion, string loaderVersion)
+    {
+        foreach (var name in new[] { $"neoforge-{loaderVersion}", $"{minecraftVersion}-neoforge-{loaderVersion}" })
+        {
+            var directory = Path.Combine(_gamePath.Versions, name);
+            try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"could not remove {directory}: {ex.Message}");
+            }
         }
     }
 
@@ -619,7 +649,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
 
             return await installer.Install(newest, options).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
@@ -659,7 +689,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
         {
             return await _launcher.GetVersionAsync(versionId, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
@@ -682,7 +712,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
             _ = await _launcher.GetAllVersionsAsync(ct).ConfigureAwait(false);
             _versionRefreshError = null;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
@@ -794,6 +824,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
         {
             Evidence = evidence,
             DiagnosisKey = crashed || hasReport ? CrashDiagnosis.ClassifyFiles(evidence) : null,
+            Culprit = crashed || hasReport ? CrashDiagnosis.FindCulprit(evidence) : null,
         };
 
         Exited?.Invoke(info);

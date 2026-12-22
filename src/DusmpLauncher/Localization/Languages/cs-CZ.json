@@ -386,5 +386,17 @@
   "playtime.hours": "{h} h",
   "playtime.hoursMinutes": "{h} h {m} min",
   "playtime.minutes": "{m} min",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "Server DUSMP je teď nedostupný. Launcher to zkusí znovu; pokud už modpack máš, můžeš hrát dál.",
+  "error.api.httpStatus": "API DUSMP vrátilo neočekávanou odpověď. Zkus to za chvíli znovu.",
+  "error.external.profileMismatch": "Vybraný profil nepoužívá verze Minecraftu a NeoForge, které DUSMP potřebuje. Vyber kompatibilní profil.",
+  "error.download.failed": "Některé soubory modpacku se nepodařilo stáhnout. Zkontroluj připojení a zkus to znovu.",
+  "error.install.loaderFailed": "NeoForge se nepodařilo nainstalovat. Zkus to znovu; pokud to nepůjde, použij Opravit v Nastavení.",
+  "error.install.minecraftFailed": "Minecraft se nepodařilo nainstalovat. Zkontroluj připojení a zkus to znovu.",
+  "error.install.disk": "Soubory hry se nepodařilo zapsat. Zkontroluj volné místo na disku a zkus to znovu.",
+  "error.install.permission": "Launcher nemá oprávnění zapisovat do složky hry. Zkontroluj antivirus a oprávnění složky.",
+  "error.config.saveFailed": "Nastavení se nepodařilo uložit. Zkontroluj, že složka launcheru není jen pro čtení, a zkus to znovu.",
+  "error.network.request": "Požadavek se nezdařil. Zkontroluj připojení a zkus to znovu.",
+  "error.version.notFound": "Tato verze Minecraftu nebyla nalezena. Zkontroluj připojení a zkus to znovu.",
+  "error.game.crashed": "Minecraft se nečekaně zavřel. Otevři záznamy o pádu a podívej se, co se stalo."
 }

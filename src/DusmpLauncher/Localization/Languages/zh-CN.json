@@ -386,5 +386,17 @@
   "playtime.hours": "{h} 小时",
   "playtime.hoursMinutes": "{h} 小时 {m} 分钟",
   "playtime.minutes": "{m} 分钟",
-  "playtime.preDusmp": "Pre-DUSMP"
+  "playtime.preDusmp": "Pre-DUSMP",
+  "error.api.serverDown": "DUSMP 服务器目前无法访问。启动器会自动重试；如果已经装好整合包，仍然可以游玩。",
+  "error.api.httpStatus": "DUSMP API 返回了意外的响应。请稍后再试。",
+  "error.external.profileMismatch": "所选配置使用的 Minecraft 和 NeoForge 版本不是 DUSMP 需要的。请选择匹配的配置。",
+  "error.download.failed": "部分整合包文件下载失败。请检查网络连接后重试。",
+  "error.install.loaderFailed": "无法安装 NeoForge。请重试；如果仍然失败，请使用设置中的“修复”。",
+  "error.install.minecraftFailed": "无法安装 Minecraft。请检查网络连接后重试。",
+  "error.install.disk": "无法写入游戏文件。请确认磁盘有可用空间后重试。",
+  "error.install.permission": "启动器没有写入游戏文件夹的权限。请检查杀毒软件和文件夹权限。",
+  "error.config.saveFailed": "无法保存设置。请确认启动器文件夹不是只读的，然后重试。",
+  "error.network.request": "请求未能完成。请检查网络连接后重试。",
+  "error.version.notFound": "找不到这个 Minecraft 版本。请检查网络连接后重试。",
+  "error.game.crashed": "Minecraft 意外关闭。请打开崩溃日志查看原因。"
 }

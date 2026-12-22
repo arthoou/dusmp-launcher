@@ -27,6 +27,12 @@ public static class ApiErrorKeys
     /// <summary>A non-success status we cannot interpret any further.</summary>
     public const string HttpStatus = "error.api.httpStatus";
 
+    /// <summary>
+    /// 5xx: the API, or Cloudflare in front of it (520–530 while the VPS is down or restarting).
+    /// Nothing the player can fix; the message says the server is down, not that something broke.
+    /// </summary>
+    public const string ServerDown = "error.api.serverDown";
+
     /// <summary>The body was not the JSON shape this endpoint promises.</summary>
     public const string BadResponse = "error.api.badResponse";
 
@@ -417,7 +423,7 @@ public sealed class ApiClient : IApiClient
             return;
 
         throw new ApiException(
-            ApiErrorKeys.HttpStatus,
+            (int)response.StatusCode >= 500 ? ApiErrorKeys.ServerDown : ApiErrorKeys.HttpStatus,
             Describe(method, uri, FormattableString.Invariant($"HTTP {(int)response.StatusCode}")), (int)response.StatusCode);
     }
 

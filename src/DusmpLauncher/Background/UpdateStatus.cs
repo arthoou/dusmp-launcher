@@ -106,6 +106,12 @@ public static class UpdateErrors
         LauncherUpdateException => Integrity,
         LauncherException { ErrorKey: "error.game.running" } => InUse,
         LauncherException { ErrorKey: "error.download.failed" } => Interrupted,
+        // The DUSMP API down (Cloudflare 52x while the VPS restarts) or not answering: nothing the
+        // player can fix, and the next check retries on its own. These used to land in "unknown".
+        Network.ApiException { HttpStatus: >= 500 } => Server,
+        Network.ApiException { ErrorKey: Network.ApiErrorKeys.Timeout or Network.ApiErrorKeys.Unreachable } => Offline,
+        LauncherException { ErrorKey: "error.external.profileUnreadable" } => Interrupted,
+        _ when IsNetwork(error) => Offline,
         HttpRequestException { StatusCode: not null } => Server,
         HttpRequestException => Offline,
         CryptographicException or InvalidDataException => Integrity,
@@ -118,6 +124,16 @@ public static class UpdateErrors
 
     /// <summary>The failures only the player can solve, worth interrupting them for.</summary>
     public static bool NeedsAttention(string key) => key is Disk or Permission or Integrity or Incompatible or Recovered;
+
+    /// <summary>A timeout or a dropped connection anywhere in the chain (Mojang, NeoForge, the API).</summary>
+    private static bool IsNetwork(Exception error)
+    {
+        for (var cause = error; cause is not null; cause = cause.InnerException)
+            if (cause is TimeoutException or System.Net.Sockets.SocketException or HttpRequestException
+                || cause is TaskCanceledException { InnerException: TimeoutException })
+                return true;
+        return false;
+    }
 
     // ENOSPC on Linux, ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL on Windows.
     private static bool IsDiskFull(IOException error) =>

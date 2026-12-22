@@ -421,6 +421,60 @@ public sealed class ExternalLauncherDiscovery
         yield return Path.Combine(_environment.LocalAppData, name);
         foreach (var directory in _environment.ProgramDirectories) yield return Path.Combine(directory, name);
         if (def.Id == "prism") yield return Path.Combine(_environment.Home, "scoop", "apps", "prismlauncher", "current");
+        // The Modrinth App and CurseForge do not install under their data folder names: Modrinth's
+        // installer uses "%LOCALAPPDATA%\Modrinth App" and CurseForge's standalone app uses
+        // "%LOCALAPPDATA%\Programs\CurseForge Windows". Looking only under the data names meant
+        // neither was ever found on Windows, and Play failed with "could not be started".
+        if (WindowsInstallNames.TryGetValue(def.Id, out var installNames))
+            foreach (var installName in installNames)
+            {
+                yield return Path.Combine(_environment.LocalAppData, installName);
+                yield return Path.Combine(_environment.LocalAppData, "Programs", installName);
+                foreach (var directory in _environment.ProgramDirectories) yield return Path.Combine(directory, installName);
+            }
+        foreach (var registered in RegisteredInstallDirectories(def.Id)) yield return registered;
+    }
+
+    private static readonly Dictionary<string, string[]> WindowsInstallNames = new()
+    {
+        ["modrinth"] = new[] { "Modrinth App", "ModrinthApp" },
+        ["curseforge"] = new[] { "CurseForge Windows", "CurseForge" },
+    };
+
+    private static readonly Dictionary<string, string> UninstallDisplayNames = new()
+    {
+        ["modrinth"] = "Modrinth App",
+        ["curseforge"] = "CurseForge",
+    };
+
+    /// <summary>
+    /// Where Windows' "Installed apps" list says a launcher lives, for installs that were put in a
+    /// custom folder. Read-only, current user first; never fails detection.
+    /// </summary>
+    private IEnumerable<string> RegisteredInstallDirectories(string id)
+    {
+        if (!_environment.IsWindows || !OperatingSystem.IsWindows() || !UninstallDisplayNames.TryGetValue(id, out var displayName))
+            return Array.Empty<string>();
+        var found = new List<string>();
+        try
+        {
+            foreach (var hive in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+            {
+                using var uninstall = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall");
+                if (uninstall is null) continue;
+                foreach (var keyName in uninstall.GetSubKeyNames())
+                {
+                    using var key = uninstall.OpenSubKey(keyName);
+                    if (key?.GetValue("DisplayName") is not string name || !name.StartsWith(displayName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (key.GetValue("InstallLocation") is string location && location.Trim('"', ' ').Length > 0)
+                        found.Add(location.Trim('"', ' '));
+                    if (key.GetValue("DisplayIcon") is string icon && Path.GetDirectoryName(icon.Split(',')[0].Trim('"', ' ')) is { Length: > 0 } iconDirectory)
+                        found.Add(iconDirectory);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
+        return found;
     }
 
     private ExternalLaunchCommand? FindStoreLauncher()

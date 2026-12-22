@@ -297,6 +297,11 @@ public sealed class LauncherCore : ILauncherCore
         {
             // Shutting down; nothing to report.
         }
+        catch (ObjectDisposedException) when (ct.IsCancellationRequested)
+        {
+            // The window was closed while startup was still checking for updates, and the
+            // services it was using are already gone. Not an error the player saw.
+        }
         catch (LauncherUpdateException ex)
         {
             var reportId = LauncherDiagnostics.Record("update", State.Progress.Stage.ToString(), ex, "fatal");
@@ -658,7 +663,7 @@ public sealed class LauncherCore : ILauncherCore
                     if (!result.Cancelled)
                     {
                         var first = result.Failed[0];
-                        var reportId = LauncherDiagnostics.Record("installation", State.Progress.Stage.ToString(), first.ErrorKey);
+                        var reportId = LauncherDiagnostics.Record("installation", State.Progress.Stage.ToString(), first.ErrorKey, error: first.Error);
                         Fail(first.ErrorKey, $"{first.Job.RelativePath}: {first.Detail}", reportId);
                     }
                     return result;
@@ -1059,7 +1064,7 @@ public sealed class LauncherCore : ILauncherCore
                 var updatedProfiles = await _externalLaunchers.SyncManagedFilesAsync(instance, _manifest, choices, ct).ConfigureAwait(false);
                 foreach (var relative in updatedProfiles)
                     _config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(CurrentGameDirectory()) + "|" + relative);
-                await UpdateNotifierInstaller.InstallAsync(CurrentGameDirectory(), _manifest, _config.Current.Edition, ct).ConfigureAwait(false);
+                await InstallUpdateNotifierBestEffortAsync(ct).ConfigureAwait(false);
                 await ApplyPerformanceProfileAsync(ct).ConfigureAwait(false);
 
                 if (hostId == "official")
@@ -1272,7 +1277,7 @@ public sealed class LauncherCore : ILauncherCore
                 if (instance is null) throw new LauncherException("error.external.registrationMissing", path);
                 var updated = await _externalLaunchers.SyncManagedFilesAsync(instance, _manifest, choices, ct).ConfigureAwait(false);
                 foreach (var relative in updated) _config.Current.PerformanceProfileApplied?.Remove(Path.GetFullPath(CurrentGameDirectory()) + "|" + relative);
-                await UpdateNotifierInstaller.InstallAsync(CurrentGameDirectory(), _manifest, _config.Current.Edition, ct).ConfigureAwait(false);
+                await InstallUpdateNotifierBestEffortAsync(ct).ConfigureAwait(false);
                 await ApplyPerformanceProfileAsync(ct).ConfigureAwait(false);
                 if (id == "official")
                 {
@@ -2068,7 +2073,7 @@ public sealed class LauncherCore : ILauncherCore
         if (Volatile.Read(ref _stopRequested) == 0 &&
             (info.Crashed || info.Evidence.Any(file => !string.Equals(file, info.LogFilePath, StringComparison.Ordinal))))
             LauncherDiagnostics.Record("game", "ProcessExit", "error.game.crashed",
-                exitCode: info.ExitCode, diagnosis: info.DiagnosisKey);
+                exitCode: info.ExitCode, diagnosis: info.DiagnosisKey, culprit: info.Culprit);
         Mutate(s => s with { CrashDiagnosisKey = info.DiagnosisKey });
         if (info.DiagnosisKey != CrashDiagnosis.CodeCache || _config.Current.Game.CodeCacheRelief) return;
         _config.Current.Game.CodeCacheRelief = true;
@@ -2245,6 +2250,20 @@ public sealed class LauncherCore : ILauncherCore
             _state = updated;
         }
         StateChanged?.Invoke(updated);
+    }
+
+    /// <summary>
+    /// The in-game update notice is a convenience: a mods folder the antivirus or a read-only
+    /// copy keeps us out of must not stop the player from launching, which it used to do with
+    /// "access denied".
+    /// </summary>
+    private async Task InstallUpdateNotifierBestEffortAsync(CancellationToken ct)
+    {
+        try { await UpdateNotifierInstaller.InstallAsync(CurrentGameDirectory(), _manifest!, _config.Current.Edition, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            Console.Error.WriteLine($"update notice not installed: {ex.Message}");
+        }
     }
 
     /// <summary>

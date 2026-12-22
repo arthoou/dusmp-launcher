@@ -311,6 +311,30 @@ public sealed partial class ConfigStore : IConfigStore
         return 0;
     }
 
+    /// <summary>
+    /// Windows refuses to replace a file that an antivirus scan, the background agent or a
+    /// second launcher window holds open for a moment, and a config marked read-only by a
+    /// backup tool is refused forever. Both made choosing a device profile fail with
+    /// "access denied"; a short retry and dropping the read-only flag cover them.
+    /// </summary>
+    private static void PublishWithRetry(string temp, string destination)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(destination) && File.GetAttributes(destination).HasFlag(FileAttributes.ReadOnly))
+                    File.SetAttributes(destination, File.GetAttributes(destination) & ~FileAttributes.ReadOnly);
+                File.Move(temp, destination, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (attempt < 6 && ex is UnauthorizedAccessException or IOException)
+            {
+                Thread.Sleep(120 * attempt);
+            }
+        }
+    }
+
     private async Task WriteAsync(LauncherConfig config, CancellationToken ct)
     {
         var directory = Path.GetDirectoryName(_paths.ConfigFile);
@@ -336,7 +360,7 @@ public sealed partial class ConfigStore : IConfigStore
             // Past this point the temp file is complete, so the move is not
             // cancellable: aborting between "wrote everything" and "published it"
             // would throw away a good save for no benefit.
-            File.Move(temp, _paths.ConfigFile, overwrite: true);
+            PublishWithRetry(temp, _paths.ConfigFile);
         }
         catch (OperationCanceledException)
         {

@@ -35,6 +35,42 @@ public static class CrashDiagnosis
         return null;
     }
 
+    private static readonly HashSet<string> NotCulprits = new(StringComparer.Ordinal)
+        { "minecraft", "neoforge", "forge", "fml", "java", "mixin", "mixinextras", "none", "unknown" };
+
+    /// <summary>
+    /// The mod a crash report names as suspect, or the native library a JVM error file names as the
+    /// crashing frame (a graphics driver, usually). Only that identifier leaves the machine, never
+    /// the report itself: it is what the panel needs to tell a mod crash from a driver crash.
+    /// </summary>
+    public static string? FindCulprit(IEnumerable<string> files)
+    {
+        foreach (var file in files)
+        {
+            var text = ReadTail(file);
+            if (text.Length == 0) continue;
+            var lines = text.Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var line = lines[i];
+                if (line.StartsWith("Suspected Mod", StringComparison.Ordinal))
+                {
+                    var block = string.Join(' ', lines.Skip(i).Take(4));
+                    foreach (Match id in Regex.Matches(block, @"\(([a-z0-9_.-]{2,64})\)", RegexOptions.CultureInvariant))
+                        if (!NotCulprits.Contains(id.Groups[1].Value)) return id.Groups[1].Value;
+                }
+                var mixin = Regex.Match(line, @"Mixin apply for mod ([a-z0-9_.-]{2,64}) failed", RegexOptions.CultureInvariant);
+                if (mixin.Success && !NotCulprits.Contains(mixin.Groups[1].Value)) return mixin.Groups[1].Value;
+                if (line.StartsWith("# Problematic frame:", StringComparison.Ordinal) && i + 1 < lines.Length)
+                {
+                    var native = Regex.Match(lines[i + 1], @"^#\s+C\s+\[([A-Za-z0-9_.-]{2,60}\.(?:dll|so|dylib))", RegexOptions.CultureInvariant);
+                    if (native.Success) return native.Groups[1].Value.ToLowerInvariant();
+                }
+            }
+        }
+        return null;
+    }
+
     /// <summary>What this run left behind: crash reports, JVM error files and the launcher's log.</summary>
     public static IReadOnlyList<string> EvidenceFiles(string gameDirectory, string? launcherLog, DateTime startedUtc)
     {

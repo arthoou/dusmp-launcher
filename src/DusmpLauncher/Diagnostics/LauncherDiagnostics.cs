@@ -39,18 +39,44 @@ internal static class LauncherDiagnostics
         Record(source, stage, code ?? ErrorCode(error), severity, error);
 
     public static string? Record(string source, string stage, string code, string severity = "error",
-        Exception? error = null, int? exitCode = null, string? diagnosis = null)
+        Exception? error = null, int? exitCode = null, string? diagnosis = null, string? culprit = null)
     {
         if (_directory is null) return null;
-        var report = Create(source, stage, code, severity, error, exitCode, diagnosis);
+        if (IsRepeat(source, stage, code, error)) return null;
+        var report = Create(source, stage, code, severity, error, exitCode, diagnosis, culprit);
         Save(report);
         if (CanSend) _ = Task.Run(FlushAsync);
         return report.Id;
     }
 
+    private static readonly Dictionary<string, DateTimeOffset> LastSent = new(StringComparer.Ordinal);
+    private static readonly TimeSpan RepeatWindow = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// The API, update and background checks run every few minutes. While the server is down
+    /// (Cloudflare 530 on 21 Dec) every one of them filed the same report, hundreds in a day, and
+    /// buried everything else in the panel. One report per kind of failure per half hour keeps the
+    /// signal; crashes and installs are never folded, each one matters.
+    /// </summary>
+    private static bool IsRepeat(string source, string stage, string code, Exception? error)
+    {
+        if (source is not ("api" or "update" or "bridge")) return false;
+        int? status = null;
+        for (var cause = error; cause is not null && status is null; cause = cause.InnerException)
+            status = cause is ApiException api ? api.HttpStatus : cause is HttpRequestException { StatusCode: { } s } ? (int)s : null;
+        var key = $"{source}|{stage}|{code}|{status}";
+        var now = DateTimeOffset.UtcNow;
+        lock (LastSent)
+        {
+            if (LastSent.TryGetValue(key, out var last) && now - last < RepeatWindow) return true;
+            LastSent[key] = now;
+            return false;
+        }
+    }
+
     public static void Fatal(string source, string stage, Exception error)
     {
-        var report = Create(source, stage, ErrorCode(error), "fatal", error, null, null);
+        var report = Create(source, stage, ErrorCode(error), "fatal", error, null, null, null);
         var pending = Save(report);
         if (!CanSend) return;
 
@@ -73,8 +99,9 @@ internal static class LauncherDiagnostics
     private sealed record Report(string Id, byte[] Body);
 
     private static Report Create(string source, string stage, string code, string severity,
-        Exception? error, int? exitCode, string? diagnosis)
+        Exception? error, int? exitCode, string? diagnosis, string? culprit)
     {
+        if (culprit is not null && !System.Text.RegularExpressions.Regex.IsMatch(culprit, "^[a-z0-9_.-]{1,64}$")) culprit = null;
         var id = Guid.NewGuid().ToString("N");
         var types = new List<string>();
         var frames = new List<string>();
@@ -121,7 +148,7 @@ internal static class LauncherDiagnostics
             schema = 1, id, occurredAt = DateTimeOffset.UtcNow, version = LauncherCore.LauncherVersion,
             os = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux",
             architecture = RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(),
-            source, stage, code, severity, types, frames, httpStatus, nativeCode, exitCode, diagnosis,
+            source, stage, code, severity, types, frames, httpStatus, nativeCode, exitCode, diagnosis, culprit,
         }, Json);
         Console.Error.WriteLine($"[DUSMP:{id}] {severity} {source}/{stage}: {code}" +
             (types.Count > 0 ? $" ({string.Join(" > ", types)})" : "") +
