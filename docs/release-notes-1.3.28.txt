@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.28
+
+- Linux: o Minecraft agora aparece na barra de tarefas com o ícone do DUSMP (o bloco de grama com o DU), em vez do ícone padrão do jogo. O launcher coloca o ícone na janela do jogo assim que ela abre.
+- macOS: o Minecraft também usa esse ícone no Dock.

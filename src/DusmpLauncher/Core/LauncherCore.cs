@@ -1125,7 +1125,9 @@ public sealed class LauncherCore : ILauncherCore
 
             Mutate(s => s with { GameState = GameRunState.Running });
             Installation.LinuxDesktopIdentity.EnsureGameEntry(_manifest.Minecraft);
-            await _game.LaunchAsync(versionId, session, _config.Current.Game, launchCancellation.Token).ConfigureAwait(false);
+            var gameProcess = await _game.LaunchAsync(versionId, session, _config.Current.Game, launchCancellation.Token).ConfigureAwait(false);
+            if (OperatingSystem.IsLinux() && gameProcess is not null)
+                Installation.LinuxGameWindowIcon.Start(gameProcess, MinecraftIcon.ArgbPath);
         }
         catch (OperationCanceledException) when (Volatile.Read(ref _stopRequested) != 0 && !ct.IsCancellationRequested)
         {

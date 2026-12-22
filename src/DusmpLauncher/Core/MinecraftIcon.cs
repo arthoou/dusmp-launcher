@@ -9,23 +9,32 @@ public static class MinecraftIcon
 {
     public static string CachePath => Path.Combine(LauncherPaths.Resolve().Cache, "minecraft-icon.png");
 
+    /// <summary>The same icon pre-baked as 32/64/128 px ARGB, ready for X11's _NET_WM_ICON.</summary>
+    public static string ArgbPath => Path.Combine(LauncherPaths.Resolve().Cache, "minecraft-icon.argb");
+
     public static void EnsureFile(Func<string, Stream?> openAsset)
     {
         try
         {
-            using var source = openAsset("minecraft.png");
-            if (source is null) return;
             Directory.CreateDirectory(Path.GetDirectoryName(CachePath)!);
-            using var buffer = new MemoryStream();
-            source.CopyTo(buffer);
-            var bytes = buffer.ToArray();
-            if (!File.Exists(CachePath) || !File.ReadAllBytes(CachePath).AsSpan().SequenceEqual(bytes))
-                File.WriteAllBytes(CachePath, bytes);
+            Copy(openAsset, "minecraft.png", CachePath);
+            if (OperatingSystem.IsLinux()) Copy(openAsset, "minecraft-icon.argb", ArgbPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A missing icon is cosmetic.
         }
+    }
+
+    private static void Copy(Func<string, Stream?> openAsset, string asset, string target)
+    {
+        using var source = openAsset(asset);
+        if (source is null) return;
+        using var buffer = new MemoryStream();
+        source.CopyTo(buffer);
+        var bytes = buffer.ToArray();
+        if (!File.Exists(target) || !File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes))
+            File.WriteAllBytes(target, bytes);
     }
 
     /// <summary>The extra JVM arguments that give the game its Dock icon on macOS.</summary>
