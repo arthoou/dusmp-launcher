@@ -62,7 +62,19 @@ public static class Program
             // The macOS helper starts the new app with this and waits for the answer.
             var macConfirm = Array.IndexOf(args, MacBundleUpdate.ConfirmArgument) is var at and >= 0 && at + 1 < args.Length ? args[at + 1] : null;
             MacBundleUpdate.CleanupStale(executable);
-            if (OperatingSystem.IsMacOS()) MacBundleUpdate.CleanupStaging(updateRoot, LauncherCore.LauncherVersion);
+            // Downloaded releases that are not newer than this launcher, on every platform
+            // (it used to run only on macOS), and finished update journals with their rollback copy.
+            MacBundleUpdate.CleanupStaging(updateRoot, LauncherCore.LauncherVersion);
+            try
+            {
+                var freed = UpdateTransaction.CleanupFinished(executable, updateRoot, LauncherCore.LauncherVersion);
+                if (freed > 0) Console.Error.WriteLine($"removed {freed / 1048576} MB left by earlier launcher updates");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Housekeeping: it must never be the reason the launcher does not open.
+                Console.Error.WriteLine($"update cleanup skipped: {ex.GetType().Name}");
+            }
 
             if (args.Contains("--background", StringComparer.Ordinal))
             {

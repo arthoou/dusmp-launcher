@@ -538,6 +538,7 @@ public sealed class LauncherCore : ILauncherCore
             Edition = config.Edition,
             ReadyToPlay = false,
         });
+        await SweepLeftoversOnceAsync(ct).ConfigureAwait(false);
         StartBackgroundWork(plan, ct);
 
         if (online)
@@ -686,6 +687,10 @@ public sealed class LauncherCore : ILauncherCore
                 _config.Current.InstalledModpackVersion = plan.Manifest.Version;
                 await _config.SaveAsync(token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
+                // Everything is downloaded and committed: what the old modpack, loader or Java left
+                // behind can go now that nothing is mid-download.
+                if (_config.Current.PlayMode != "external" && _preparedVersionId is { } installedVersion)
+                    _game.PruneUnusedFiles(installedVersion);
                 Mutate(s => s with { InstalledVersion = plan.Manifest.Version, ReadyToPlay = true });
                 Stage(LauncherStage.Ready);
                 return result;
@@ -2264,6 +2269,60 @@ public sealed class LauncherCore : ILauncherCore
         {
             Console.Error.WriteLine($"update notice not installed: {ex.Message}");
         }
+    }
+
+    private const int CurrentCleanupRevision = 1;
+
+    /// <summary>
+    /// Once, the first time a launcher with this sweep runs: clears what earlier versions left in
+    /// the editions the player is not using right now (old NeoForge builds, the Java 8 runtime an
+    /// old bug downloaded, half downloads) and the cached window icons of old launcher versions.
+    /// The current edition is cleaned by the install pass that follows, on every start. Only
+    /// launcher-owned files are touched; mods, packs, worlds and settings the player has stay.
+    /// </summary>
+    private async Task SweepLeftoversOnceAsync(CancellationToken ct)
+    {
+        if (_config.Current.CleanupRevision >= CurrentCleanupRevision) return;
+        await Task.Run(async () =>
+        {
+            try
+            {
+                var instances = Path.Combine(_paths.Root, "instances");
+                if (_editionComponents is not null && Directory.Exists(instances))
+                    foreach (var directory in Directory.EnumerateDirectories(instances))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var edition = Path.GetFileName(directory);
+                        if (string.Equals(edition, _editionPaths.Edition, StringComparison.OrdinalIgnoreCase)) continue;
+                        var built = _editionComponents(_paths.ForEdition(edition));
+                        try
+                        {
+                            var cached = await built.Manifests.LoadCachedAsync(ct).ConfigureAwait(false);
+                            if (cached is null || string.IsNullOrWhiteSpace(cached.Minecraft)) continue;
+                            var versionId = string.Equals(cached.Loader, "neoforge", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(cached.LoaderVersion)
+                                ? "neoforge-" + cached.LoaderVersion
+                                : string.IsNullOrWhiteSpace(cached.Loader) || string.Equals(cached.Loader, "vanilla", StringComparison.OrdinalIgnoreCase) ? cached.Minecraft : null;
+                            // A version this pass cannot name is left for that edition's own install pass.
+                            if (versionId is not null) built.Game.PruneUnusedFiles(versionId);
+                        }
+                        finally { (built.Game as IDisposable)?.Dispose(); }
+                    }
+
+                // Window icons cached per launcher version.
+                var cache = _paths.Cache;
+                if (Directory.Exists(cache))
+                    foreach (var icon in Directory.EnumerateFiles(cache, "window-icon-*"))
+                        if (!Path.GetFileName(icon).StartsWith($"window-icon-{LauncherVersion}-", StringComparison.Ordinal))
+                            try { File.Delete(icon); } catch (IOException) { }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                Console.Error.WriteLine($"leftover sweep stopped: {ex.Message}");
+            }
+        }, ct).ConfigureAwait(false);
+        _config.Current.CleanupRevision = CurrentCleanupRevision;
+        try { await _config.SaveAsync(ct).ConfigureAwait(false); }
+        catch (ConfigStoreException ex) { Console.Error.WriteLine($"cleanup revision not saved: {ex.Message}"); }
     }
 
     /// <summary>

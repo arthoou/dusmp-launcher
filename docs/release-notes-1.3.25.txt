@@ -1,0 +1,7 @@
+DUSMP Launcher 1.3.25
+
+- Atualizar o launcher não deixa mais cópias antigas para trás: depois que a versão nova abre, a cópia de segurança da versão anterior, os arquivos da atualização e o download são apagados (eram cerca de 300 MB a cada atualização).
+- Atualizar o modpack apaga as versões antigas do NeoForge, o Java que nenhuma versão usa e os downloads que ficaram pela metade.
+- Na primeira vez que esta versão abre, ela procura e apaga esse lixo deixado pelas versões anteriores, nas duas edições.
+- Nada do jogador é apagado: mods opcionais, mods, texturas e shaders baixados por você, as configurações dos shaders, mundos e configurações ficam. Os shaders e texturas que vêm com o modpack também ficam.
+- Quando o modpack deixa de oferecer um mod opcional que você ativou, ele continua instalado.

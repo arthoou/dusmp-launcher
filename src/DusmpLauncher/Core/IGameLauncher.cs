@@ -24,6 +24,9 @@ public interface IGameLauncher
     /// Makes sure the loader named in the manifest is installed and returns the
     /// launchable version id. Cheap when already installed.
     /// </summary>
+    /// <summary>Removes old game versions, unused Java runtimes and stale partial downloads. Returns bytes freed.</summary>
+    long PruneUnusedFiles(string versionId) => 0;
+
     Task<string> EnsureLoaderInstalledAsync(
         ModpackManifest manifest,
         IProgress<ProgressSnapshot>? progress = null,

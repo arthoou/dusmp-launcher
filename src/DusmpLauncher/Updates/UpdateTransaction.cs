@@ -240,6 +240,100 @@ public static class UpdateTransaction
         return false;
     }
 
+    /// <summary>
+    /// Removes what a finished launcher update leaves behind: the copy of the previous launcher
+    /// kept next to the executable for rollback (about 80 MB each), the journal folder with the
+    /// staged binary and the helper (about 160 MB) and the downloaded release. Before this, every
+    /// update added roughly 300 MB that nothing ever removed. Only finished transactions whose
+    /// helper and child processes are gone are touched, so an update in progress or one that can
+    /// still be rolled back is left alone. Returns the number of bytes freed.
+    /// </summary>
+    public static long CleanupFinished(string executablePath, string updateRoot, string runningVersion)
+    {
+        long freed = 0;
+        executablePath = Path.GetFullPath(executablePath);
+        if (!Directory.Exists(updateRoot)) return 0;
+        using var updateLock = UpdateProcessLock.TryAcquire(Path.Combine(updateRoot, "update.lock"));
+        if (updateLock is null) return 0;
+        Version running;
+        try { running = ReleaseManifest.ParseVersion(runningVersion); } catch (FormatException) { return 0; }
+
+        var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var directory in Directory.EnumerateDirectories(updateRoot))
+        {
+            var id = Path.GetFileName(directory);
+            if (!Guid.TryParseExact(id, "N", out _)) continue;
+            var planPath = Path.Combine(directory, "plan.json");
+            Plan? plan = null;
+            // Any plan this build cannot read (invalid fields, another signing key, a future schema)
+            // is treated as unreadable, never as a reason to stop the launcher from opening.
+            try { if (File.Exists(planPath)) plan = ReadPlan(planPath); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+
+            if (plan is null)
+            {
+                // A journal that never got a readable plan: abandoned once it is a day old.
+                if (Directory.GetLastWriteTimeUtc(directory) < DateTime.UtcNow.AddDays(-1)) freed += DeleteTree(directory);
+                else live.Add(id);
+                continue;
+            }
+            if (!SamePath(plan.Target, executablePath)) { live.Add(id); continue; }
+            using (var helper = FindProcess(plan.HelperId, plan.HelperStart))
+            using (var child = FindProcess(plan.ChildId, plan.ChildStart))
+                if (helper is not null || child is not null) { live.Add(id); continue; }
+
+            bool finished = plan.Phase is "confirmed" or "rolledBack" or "failed";
+            // Prepared but never applied, for a version that is no longer newer than this one.
+            bool superseded = plan.Phase == "prepared" && Version.TryParse(plan.Version, out var planned) && planned <= running;
+            if (!finished && !superseded) { live.Add(id); continue; }
+
+            // Only a confirmed update has made its rollback copy useless.
+            if (plan.Phase == "confirmed") freed += DeleteFile(BackupPath(planPath, plan));
+            freed += DeleteTree(directory);
+        }
+
+        // Rollback copies whose journal is already gone (left by versions before this cleanup).
+        var folder = Path.GetDirectoryName(executablePath)!;
+        var prefix = Path.GetFileName(executablePath) + ".dusmp-backup-";
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, Path.GetFileName(executablePath) + ".dusmp-backup-*"))
+            {
+                var id = Path.GetFileName(file)[prefix.Length..];
+                if (Guid.TryParseExact(id, "N", out _) && !live.Contains(id)) freed += DeleteFile(file);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return freed;
+    }
+
+    private static long DeleteFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return 0;
+            UpdateProcessLock.RejectLinks(path);
+            var size = new FileInfo(path).Length;
+            File.Delete(path);
+            return size;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    private static long DeleteTree(string directory)
+    {
+        try
+        {
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return 0;
+            long size = 0;
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                try { size += new FileInfo(file).Length; } catch (IOException) { }
+            Directory.Delete(directory, recursive: true);
+            return size;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
     public static bool IsFailedVersion(string updateRoot, string version)
     {
         var file = Path.Combine(updateRoot, "failed-version.json");

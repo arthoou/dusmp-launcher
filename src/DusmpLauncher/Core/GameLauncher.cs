@@ -67,7 +67,7 @@ public sealed record GameExitInfo(
 /// launcher's own instance folder, so the pack never mixes with whatever the
 /// player already has in their global <c>.minecraft</c>.
 /// </summary>
-public sealed class GameLauncher : IGameLauncher, IDisposable
+public sealed partial class GameLauncher : IGameLauncher, IDisposable
 {
     /// <summary>Loader ids as the manifest spells them. Protocol values, not display text.</summary>
     private const string LoaderVanilla = "vanilla";
@@ -98,6 +98,8 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
     private readonly HttpClient _http;
     private readonly MinecraftLauncher _launcher;
     private readonly MinecraftPath _gamePath;
+    /// <summary>False when installing into another launcher's folder, whose files are not ours to prune.</summary>
+    private readonly bool _ownsInstance;
     private DateTime _startedUtc;
     private readonly int _downloadConcurrency;
     private readonly JavaProvisioner _java;
@@ -142,6 +144,7 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
         // Rooting MinecraftPath at the instance folder is what keeps mods, config,
         // saves, libraries and the managed runtime inside the launcher's own
         // directory instead of the player's global .minecraft.
+        _ownsInstance = string.IsNullOrWhiteSpace(instanceOverride);
         _gamePath = new MinecraftPath(string.IsNullOrWhiteSpace(instanceOverride) ? _paths.Instance : instanceOverride);
         _gamePath.CreateDirs();
 
@@ -586,6 +589,101 @@ public sealed class GameLauncher : IGameLauncher, IDisposable
                 ex is IOException or UnauthorizedAccessException ? "error.install.disk" : "error.install.loaderFailed",
                 $"neoforge {minecraftVersion}/{loaderVersion ?? "latest"}: {ex.Message}",
                 ex);
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:\d+\.\d+(?:\.\d+)?|neoforge-[\d.]+(?:-beta)?|\d+\.\d+(?:\.\d+)?-(?:neo)?forge-[\d.]+|fabric-loader-[\d.]+-\d+\.\d+(?:\.\d+)?|quilt-loader-[\d.]+-\d+\.\d+(?:\.\d+)?)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex LauncherInstalledVersion();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?:java-runtime-[a-z]+|jre-legacy)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex MojangRuntime();
+
+    private static readonly string[] PartScanSkipped =
+        { "saves", "assets", "libraries", "versions", "runtime", "logs", "crash-reports", "screenshots", "backups", "Distant_Horizons_server_data" };
+
+    /// <summary>
+    /// After a complete install of <paramref name="versionId"/>, removes what nothing uses any more
+    /// in the launcher's own instance: game versions left by an earlier loader build (NeoForge
+    /// 21.1.248 stays behind when the pack moves to 21.1.267), Java runtimes no installed version
+    /// asks for (Java 8 downloaded by an old bug, 226 MB) and half-finished downloads of files the
+    /// pack no longer lists. Libraries are left alone: deciding which ones an installer still needs
+    /// is not safe to guess. Never touches another launcher's folder. Returns the bytes freed.
+    /// </summary>
+    public long PruneUnusedFiles(string versionId)
+    {
+        if (!_ownsInstance || string.IsNullOrWhiteSpace(versionId)) return 0;
+        long freed = 0;
+        try
+        {
+            // The installed version and everything it inherits from.
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var components = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var id = versionId; id is not null && keep.Add(id);)
+            {
+                var json = Path.Combine(_gamePath.Versions, id, id + ".json");
+                if (!File.Exists(json)) return 0; // an incomplete chain: do not guess
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(json));
+                var root = doc.RootElement;
+                if (root.TryGetProperty("javaVersion", out var java) && java.TryGetProperty("component", out var component)
+                    && component.GetString() is { Length: > 0 } name) components.Add(name);
+                id = root.TryGetProperty("inheritsFrom", out var parent) ? parent.GetString() : null;
+            }
+
+            // Only folders shaped like the ones this launcher installs (a Minecraft release or a
+            // loader build); anything else in versions/ was put there by the player and stays.
+            foreach (var directory in Directory.EnumerateDirectories(_gamePath.Versions))
+            {
+                var name = Path.GetFileName(directory);
+                if (!keep.Contains(name) && LauncherInstalledVersion().IsMatch(name)) freed += DeleteTree(directory);
+            }
+
+            // Runtimes: only when the versions say which one they need.
+            if (components.Count > 0 && Directory.Exists(_gamePath.Runtime))
+                foreach (var platform in Directory.EnumerateDirectories(_gamePath.Runtime))
+                    foreach (var runtime in Directory.EnumerateDirectories(platform))
+                        if (!components.Contains(Path.GetFileName(runtime)) && MojangRuntime().IsMatch(Path.GetFileName(runtime)))
+                            freed += DeleteTree(runtime);
+
+            // Partial downloads (".part" with its ".part.sha256" identity) whose file was never finished.
+            foreach (var top in Directory.EnumerateDirectories(_gamePath.BasePath))
+            {
+                if (PartScanSkipped.Contains(Path.GetFileName(top), StringComparer.OrdinalIgnoreCase)) continue;
+                if ((File.GetAttributes(top) & FileAttributes.ReparsePoint) != 0) continue;
+                // Decided on a snapshot first: deleting the identity file before its .part was seen
+                // would make that .part look like a player's file.
+                var candidates = Directory.EnumerateFiles(top, "*.part*", SearchOption.AllDirectories).ToHashSet(StringComparer.Ordinal);
+                foreach (var file in candidates.Where(file =>
+                             file.EndsWith(".part", StringComparison.Ordinal) && candidates.Contains(file + ".sha256")
+                             || file.EndsWith(".part.sha256", StringComparison.Ordinal)).ToList())
+                {
+                    try { freed += new FileInfo(file).Length; File.Delete(file); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            Console.Error.WriteLine($"could not prune unused game files: {ex.Message}");
+        }
+        if (freed > 0) Console.Error.WriteLine($"removed {freed / 1048576} MB of unused game files");
+        return freed;
+    }
+
+    private static long DeleteTree(string directory)
+    {
+        try
+        {
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) return 0;
+            long size = 0;
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                try { size += new FileInfo(file).Length; } catch (IOException) { }
+            Directory.Delete(directory, recursive: true);
+            return size;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"could not remove {directory}: {ex.Message}");
+            return 0;
         }
     }
 

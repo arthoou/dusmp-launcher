@@ -66,6 +66,9 @@ public sealed class LauncherConfig
     /// <summary>Which one-time corrections to preset heap sizes have been applied.</summary>
     [JsonPropertyName("presetHeapRevision")] public int PresetHeapRevision { get; set; }
 
+    /// <summary>Bumped when a launcher version adds a one-time sweep of files earlier versions left behind.</summary>
+    [JsonPropertyName("cleanupRevision")] public int CleanupRevision { get; set; }
+
     /// <summary>Start the background agent when the user signs in.</summary>
     [JsonPropertyName("startWithSystem")] public bool StartWithSystem { get; set; }
 

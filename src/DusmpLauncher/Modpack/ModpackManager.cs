@@ -100,6 +100,10 @@ public sealed class ModpackManager : IModpackManager
             }
         }
 
+        // Optional mods the pack still offers, under whatever file name the new version has.
+        var offeredOptional = new HashSet<string>(
+            files.Where(f => !string.IsNullOrEmpty(f?.OptionalId)).Select(f => f!.OptionalId!), StringComparer.Ordinal);
+
         // Obsolete pass: ledger entries the new manifest no longer lists. This is the
         // only place a file becomes deletable without the manifest naming it, and it
         // is bounded by what the launcher itself wrote.
@@ -116,6 +120,15 @@ public sealed class ModpackManager : IModpackManager
             if (entry.WriteOnce || PerformanceProfile.IsProfileFile(entry.Path) || StandardConfigs.Owns(_paths.Edition, entry.Path))
             {
                 _trace?.Invoke($"modpack: releasing write-once file to the player: {entry.Path}");
+                continue;
+            }
+
+            // An optional mod the player turned on and the pack no longer offers at all stays: it
+            // was the player's choice. When the pack still offers it, this entry is its previous
+            // file (a new version has another name) and goes, or the game would load both.
+            if (!string.IsNullOrEmpty(entry.OptionalId) && !offeredOptional.Contains(entry.OptionalId))
+            {
+                _trace?.Invoke($"modpack: keeping optional mod the pack dropped, for the player: {entry.Path}");
                 continue;
             }
 
