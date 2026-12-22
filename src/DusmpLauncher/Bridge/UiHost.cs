@@ -69,6 +69,10 @@ public sealed class UiHost
         var iconPath = TryExtractWindowIcon();
         if (iconPath is not null)
             _window.SetIconFile(iconPath);
+        Core.MinecraftIcon.EnsureFile(asset =>
+            _assets.Resolve(this, EmbeddedAssets.Scheme, new Uri(EmbeddedAssets.EntryPoint, "assets/" + asset).AbsoluteUri, out _));
+        Installation.LinuxDesktopIdentity.EnsureEntries(asset =>
+            _assets.Resolve(this, EmbeddedAssets.Scheme, new Uri(EmbeddedAssets.EntryPoint, "assets/" + asset).AbsoluteUri, out _));
 
         // Must be registered before the first navigation, or the entry point 404s.
         _window.RegisterCustomSchemeHandler(EmbeddedAssets.Scheme, _assets.Resolve);

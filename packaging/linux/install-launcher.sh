@@ -169,6 +169,7 @@ Icon=$desktop_icon
 Terminal=false
 Categories=Game;
 StartupNotify=true
+StartupWMClass=DusmpLauncher
 EOF
 chmod 0644 -- "$desktop_tmp"
 mv -f -- "$desktop_tmp" "$menu_dir/dusmp-launcher.desktop"

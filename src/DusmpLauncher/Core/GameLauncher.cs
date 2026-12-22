@@ -371,7 +371,8 @@ public sealed partial class GameLauncher : IGameLauncher, IDisposable
             FullScreen = settings.Fullscreen,
             GameLauncherName = LauncherBrand,
             GameLauncherVersion = LauncherVersion,
-            ExtraJvmArguments = ParseJvmArguments(settings, useLowMemoryTuning, maxRam),
+            ExtraJvmArguments = ParseJvmArguments(settings, useLowMemoryTuning, maxRam)
+                .Concat(MinecraftIcon.MacDockArguments().Select(token => new MArgument(token))),
         };
 
         // --width/--height alongside fullscreen only confuses the game, so the

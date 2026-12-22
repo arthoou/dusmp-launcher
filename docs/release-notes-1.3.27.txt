@@ -1,0 +1,4 @@
+DUSMP Launcher 1.3.27
+
+- Linux: o launcher e o Minecraft agora aparecem na barra de tarefas com o ícone certo (o do launcher e o bloco de grama do Minecraft), e o launcher pode ser reordenado na barra como qualquer outro programa.
+- macOS: o Minecraft passa a aparecer no Dock com o ícone do bloco de grama.

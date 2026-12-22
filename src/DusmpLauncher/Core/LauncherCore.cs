@@ -1124,6 +1124,7 @@ public sealed class LauncherCore : ILauncherCore
             versionId = await EnsureLoaderSatisfiesModsAsync(versionId, ct).ConfigureAwait(false);
 
             Mutate(s => s with { GameState = GameRunState.Running });
+            Installation.LinuxDesktopIdentity.EnsureGameEntry(_manifest.Minecraft);
             await _game.LaunchAsync(versionId, session, _config.Current.Game, launchCancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (Volatile.Read(ref _stopRequested) != 0 && !ct.IsCancellationRequested)
