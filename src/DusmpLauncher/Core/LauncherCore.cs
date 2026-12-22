@@ -85,6 +85,8 @@ public sealed class LauncherCore : ILauncherCore
     private CancellationTokenSource? _backgroundCts;
     private readonly object _exitRefreshLock = new();
     private Task<bool>? _exitRefresh;
+    private CancellationTokenSource? _exitRefreshCts;
+    private int _playPending;
     private int _stopRequested;
     private int _manualSyncAfterOptional;
     private readonly object _launchCancellationLock = new();
@@ -1002,17 +1004,25 @@ public sealed class LauncherCore : ILauncherCore
         if (_manifest is null)
             throw new LauncherException("error.manifest.invalid", "No manifest loaded.");
 
-        Task<bool>? exitRefresh;
-        lock (_exitRefreshLock) exitRefresh = _exitRefresh is { IsCompleted: false } ? _exitRefresh : null;
-        var refreshedOnExit = exitRefresh is not null && await exitRefresh.WaitAsync(ct).ConfigureAwait(false);
-        await _installGate.WaitAsync(ct).ConfigureAwait(false);
         if (_state.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running)
-        {
-            _installGate.Release();
             return;
-        }
+        // One start at a time: a second click while the first is still waiting
+        // for the gate must not queue up behind it.
+        if (Interlocked.CompareExchange(ref _playPending, 1, 0) != 0)
+            return;
+
+        var gateHeld = false;
+        try
+        {
+        // Show "Preparing" the moment the button is pressed. This used to be set
+        // only after the gate below was taken, so a start that waited behind the
+        // refresh that runs after the game closes (slow when the API is down)
+        // looked like a dead button, and the only cure was to reopen the launcher.
         Interlocked.Exchange(ref _stopRequested, 0);
         Mutate(s => s with { GameState = GameRunState.Preparing });
+        var refreshedOnExit = await FinishExitRefreshAsync(ct).ConfigureAwait(false);
+        await _installGate.WaitAsync(ct).ConfigureAwait(false);
+        gateHeld = true;
         using var launchCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lock (_launchCancellationLock) _launchCancellation = launchCancellation;
 
@@ -1132,6 +1142,36 @@ public sealed class LauncherCore : ILauncherCore
             lock (_launchCancellationLock) _launchCancellation = null;
             _installGate.Release();
         }
+        }
+        catch when (!gateHeld)
+        {
+            // Failed or cancelled before the launch proper began.
+            Mutate(s => s with { GameState = GameRunState.Idle });
+            throw;
+        }
+        finally { Interlocked.Exchange(ref _playPending, 0); }
+    }
+
+    /// <summary>
+    /// The refresh that follows a game exit is best effort. Give it a few seconds
+    /// to land, then cancel it: Play re-checks the manifest itself, so a slow
+    /// network must never hold the button hostage.
+    /// </summary>
+    private async Task<bool> FinishExitRefreshAsync(CancellationToken ct)
+    {
+        Task<bool>? pending;
+        CancellationTokenSource? cts;
+        lock (_exitRefreshLock)
+        {
+            pending = _exitRefresh is { IsCompleted: false } ? _exitRefresh : null;
+            cts = _exitRefreshCts;
+        }
+        if (pending is null) return false;
+        try { return await pending.WaitAsync(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false); }
+        catch (TimeoutException) { }
+        try { cts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { return await pending.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false); }
+        catch (TimeoutException) { return false; }
     }
 
     /// <summary>
@@ -2100,12 +2140,13 @@ public sealed class LauncherCore : ILauncherCore
         var stopped = Interlocked.Exchange(ref _stopRequested, 0) != 0;
         var edition = _config.Current.Edition;
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_exitRefreshLock) _exitRefresh = ready.Task;
+        var cts = new CancellationTokenSource();
+        lock (_exitRefreshLock) { _exitRefresh = ready.Task; _exitRefreshCts = cts; }
         Mutate(s => s with
         {
             GameState = exitCode == 0 || stopped ? GameRunState.Idle : GameRunState.Crashed,
         });
-        _ = RefreshAfterExitAsync(edition, ready);
+        _ = RefreshAfterExitAsync(edition, ready, cts.Token);
     }
 
     // The caller holds _installGate and has joined any previous download.
@@ -2147,28 +2188,32 @@ public sealed class LauncherCore : ILauncherCore
             Mutate(s => s with { Screen = BridgeProtocol.Screens.OnboardingOptionalMods });
     }
 
-    private async Task RefreshAfterExitAsync(string? edition, TaskCompletionSource<bool> completion)
+    private async Task RefreshAfterExitAsync(string? edition, TaskCompletionSource<bool> completion, CancellationToken ct)
     {
         var refreshed = false;
         try
         {
-            await _installGate.WaitAsync().ConfigureAwait(false);
+            await _installGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 if (!string.Equals(edition, _config.Current.Edition, StringComparison.Ordinal) ||
                     _state.GameState is GameRunState.Preparing or GameRunState.Launching or GameRunState.Running)
                     return;
-                if (_backgroundDownload is { } running) await running.ConfigureAwait(false);
-                await ApplyPerformanceProfileAsync(CancellationToken.None).ConfigureAwait(false);
-                if (await RefreshManifestAsync(CancellationToken.None).ConfigureAwait(false))
+                if (_backgroundDownload is { } running) await running.WaitAsync(ct).ConfigureAwait(false);
+                await ApplyPerformanceProfileAsync(ct).ConfigureAwait(false);
+                if (await RefreshManifestAsync(ct).ConfigureAwait(false))
                 {
                     await StopBackgroundWorkAsync().ConfigureAwait(false);
-                    await PlanBackgroundWorkAsync(false, CancellationToken.None).ConfigureAwait(false);
-                    await _backgroundDownload!.ConfigureAwait(false);
+                    await PlanBackgroundWorkAsync(false, ct).ConfigureAwait(false);
+                    await _backgroundDownload!.WaitAsync(ct).ConfigureAwait(false);
                 }
                 refreshed = true;
             }
             finally { _installGate.Release(); }
+        }
+        catch (OperationCanceledException)
+        {
+            // Play asked for the gate; it does its own check.
         }
         catch (Exception ex)
         {

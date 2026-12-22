@@ -1,0 +1,3 @@
+DUSMP Launcher 1.3.26
+
+- Corrige o botão Jogar que às vezes não fazia nada: o clique ficava esperando, sem aviso, a atualização que roda depois que o jogo fecha. Agora o botão mostra "Preparando" na hora, cliques repetidos são ignorados e essa espera é cancelada depois de alguns segundos se a rede estiver lenta.
